@@ -1,0 +1,12 @@
+{
+  "repositories": {
+    "19wolfalone92/Execution-Guard-GitHub": {
+      "workflows": {
+        "qualification.yml": [
+          "main"
+        ]
+      }
+    }
+  },
+  "allow_mutations": false
+}
