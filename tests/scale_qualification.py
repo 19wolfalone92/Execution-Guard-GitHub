@@ -10,10 +10,10 @@ REPO="fixture/scalable"
 PROJECTS=[
 ("Williams Bot","Williams","1235a02773b178af64aa909880612c77bdea98d2",1403050130),
 ("Williams AI","Williams-AI","205685610953b2e6db49bad4f6f5319f39312a73",1430116428),
-("Wolfie English","English","13d2ab59c8f993d48204a111686fff9cd3118147",1427033368),
+("Wolfie English","English","402b3f925bb875b533e4e2db7977a1f2ed437a57",1427033368),
 ("Execution Guard Pro","Execution-Guard","a61f1061b91dbabce2bb3ccf66ba710589b21808",1471469300),
-("Execution Guard Lab","Execution-Guard-Lab","94bba84b303d273f418a1ef7c9cda7abca2ac92b",1473573556),
-("Execution Bridge","Execution-Bridge","45fc8e74cb43c245aa5ccbccac5440845be586c7",1470287377)]
+("Execution Guard Lab","Execution-Guard-Lab","2a40f88c2375102570ff8cc11f1bce5ebecc1972",1473573556),
+("Execution Bridge","Execution-Bridge","d2a7e3359750435b189cc1ec8387a79b47270135",1470287377)]
 def scale(n):
     rows=[]
     with tempfile.TemporaryDirectory() as tmp:
@@ -66,6 +66,15 @@ def main():
     with (out/"scale-experiment.csv").open("w",newline="") as f:
         writer=csv.DictWriter(f,fieldnames=list(rows[0]));writer.writeheader();writer.writerows(rows)
     reports=[]
+    # Index this exact candidate in addition to the pinned public snapshots.
+    with tempfile.TemporaryDirectory() as tmp:
+        root=Path.cwd();db=Path(tmp)/"db";head=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
+        ix=SegmentedIndex(Ledger(db),multilingual=True)
+        cold=ix.build("19wolfalone92/Execution-Guard-GitHub",root,head)
+        warm=ix.build("19wolfalone92/Execution-Guard-GitHub",root,head)
+        assert cold["root_digest"]==warm["root_digest"] and warm["parsed"]==0
+        reports.append({"project":"Execution Guard GitHub","repo":"Execution-Guard-GitHub","commit":head,"repository_id":1475561872,
+            "status":"PASS","cold":cold,"warm":warm,"stats":ix.summary("19wolfalone92/Execution-Guard-GitHub",head),"db_bytes":db.stat().st_size})
     for args in PROJECTS:
         # Distinct process per project for peak RSS and error isolation.
         p=subprocess.run([sys.executable,"-m","tests.scale_qualification","public",*map(str,args)],capture_output=True,text=True,timeout=260)
