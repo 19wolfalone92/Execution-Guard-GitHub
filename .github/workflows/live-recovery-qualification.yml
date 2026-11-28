@@ -1,0 +1,31 @@
+name: Owner-authorized durable live recovery qualification
+on:
+  push:
+    branches: [feature/control-plane-v0.1.0]
+    paths: ['.github/workflows/live-recovery-qualification.yml']
+permissions: {}
+concurrency:
+  group: eg-live-recovery-v050
+  cancel-in-progress: false
+jobs:
+  recovery:
+    if: github.repository_id == '1475561872' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - run: python3 -m tests.live_recovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: live-recovery-evidence
+          path: live-recovery-evidence/
+          retention-days: 7
+          if-no-files-found: error
