@@ -1,5 +1,6 @@
 """Protocol test with no GitHub credentials or outbound requests."""
 import asyncio
+import json
 import sys
 from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
@@ -24,7 +25,14 @@ async def main():
                 "branch":"main","expected_sha":"a"*40,"idempotency_key":"test-key-0001"})
             assert readonly.isError, readonly
             meter = await session.call_tool("get_resource_usage", {})
-            assert not meter.isError and meter.structuredContent["api_calls"] == 0, meter
+            assert not meter.isError, meter
+            payload = meter.structuredContent
+            if payload is None:
+                # SDK emits JSON text for unparameterized dict return annotations.
+                assert len(meter.content) == 1 and meter.content[0].type == "text", meter
+                payload = json.loads(meter.content[0].text)
+            assert payload["api_calls"] == 0 and payload["api_errors"] == 0, payload
+            assert payload["scope"] == "process_local_not_billing", payload
             print("MCP initialize/list_tools: 20/20; isolation/read-only negative calls: 2/2")
 
 if __name__ == "__main__":
