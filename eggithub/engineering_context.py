@@ -67,7 +67,7 @@ def live_identity(api,r):
 def check_head(api,r):
     ref=api.call("GET",api.base(r["repo"])+"/git/ref/heads/"+quote(r["branch"],safe="/"))
     if ref.get("ref")!="refs/heads/"+r["branch"] or ref.get("object",{}).get("sha")!=r["commit"]:raise GuardError("branch moved; synchronization required")
-def snippet(api,r,d):
+def snippet(api,r,d,offset=0):
     path=d["path"]
     if not path_ok(path):raise GuardError("unsafe indexed path")
     psi=d.get("provenance")=="official Kotlin PSI syntax" and str(d.get("parser_fingerprint", "")).startswith("kotlin-psi-1:")
@@ -90,14 +90,21 @@ def snippet(api,r,d):
     if "start_byte" in d:
         a,b=d["start_byte"],d["end_byte"]
         if not 0<=a<b<=len(raw):raise GuardError("invalid byte range")
-        body=raw[a:b].decode("utf-8")
+        fragment=raw[a:b]
     else:
         lines=raw.decode("utf-8").splitlines(keepends=True)
         a,b=d["start"],d["end"]
         if not 1<=a<=b<=len(lines):raise GuardError("invalid line range")
-        body="".join(lines[a-1:b])
-    if len(body.encode())>8192:raise GuardError("symbol exceeds snippet budget")
-    return {"path":path,"blob":d["blob"],"name":d["name"],"source":body,"source_bytes":len(raw),"untrusted_source":True}
+        fragment="".join(lines[a-1:b]).encode("utf-8")
+    if type(offset)is not int or not 0<=offset<len(fragment):raise GuardError("invalid symbol offset")
+    if not psi and (offset or len(fragment)>8192):raise GuardError("symbol exceeds snippet budget")
+    # UTF-8 safe window inside the authenticated symbol range. Never accept a raw
+    # arbitrary blob offset. The returned continuation is relative to the symbol.
+    if fragment[offset]&0xc0==0x80:raise GuardError("offset splits UTF-8 character")
+    end=min(len(fragment),offset+8192)
+    while end<len(fragment) and fragment[end]&0xc0==0x80:end-=1
+    body=fragment[offset:end].decode("utf-8")
+    return {"path":path,"blob":d["blob"],"name":d["name"],"symbol_id":d.get("symbol_id"),"source":body,"source_bytes":len(raw),"symbol_bytes":len(fragment),"offset":offset,"next_offset":end if end<len(fragment) else None,"complete":offset==0 and end==len(fragment),"untrusted_source":True}
 def select_context(reader,names,paths,limit=24):
     if not isinstance(names,list) or not 1<=len(names)<=8 or any(not isinstance(n,str) or not 1<=len(n)<=128 for n in names):raise GuardError("symbol query budget")
     if not isinstance(paths,list) or len(paths)>8 or any(not path_ok(p) for p in paths):raise GuardError("path query budget")
@@ -119,7 +126,7 @@ def select_context(reader,names,paths,limit=24):
         metadata_bytes+=len(p.encode())+sum(len(x.encode()) for x in imports[p])
         if metadata_bytes>8*1024*1024:raise GuardError("context metadata budget")
         for s in a.get("symbols",[]):
-            if s["name"].casefold() in keys or s["name"].rsplit(".",1)[-1].casefold() in short:
+            if s["name"].casefold() in keys or s.get("qualified_name",s["name"]).casefold() in keys or s["name"].rsplit(".",1)[-1].casefold() in short:
                 add(defs,{"path":p,"blob":item["blob"],**s},"definitions")
                 if len(selected)<64:selected.add(p)
         for c in a.get("calls",[]):
@@ -153,9 +160,11 @@ class EngineeringContext:
     def __init__(self,api,ledger,catalog,governor=None):
         self.api,self.catalog=api,catalog
         self.governor=governor or Governor(ledger)
-    def get(self,repo,branch,commit,names,paths=None,budget=16384,include_source=False,previous=None):
+    def get(self,repo,branch,commit,names,paths=None,budget=16384,include_source=False,previous=None,source_symbol_id=None,source_offset=0):
         if type(budget)is not int or not 4096<=budget<=49152 or type(include_source)is not bool:raise GuardError("context budget")
         if previous is not None:hex64(previous)
+        if source_symbol_id is not None:hex64(source_symbol_id)
+        if type(source_offset)is not int or source_offset<0 or source_offset>2*1024*1024 or (source_offset and not source_symbol_id) or (source_symbol_id and not include_source):raise GuardError("invalid source continuation")
         r=self.catalog.record(repo,branch,commit);self.api.base(repo)
         res=self.governor.reserve(repo,uuid.uuid4().hex,"snapshot",{"api_calls":5 if include_source else 3,"index_segments":0,"context_bytes":budget},ttl=180)
         calls=0
@@ -169,12 +178,16 @@ class EngineeringContext:
             source_snippets=[],source_failures=[],evidence="operator supplied verified index; live GitHub repository and branch check")
         if include_source:
             seen=set()
-            for d in result["definitions"]:
-                k=(d["path"],d["name"])
+            definitions=result["definitions"]
+            if source_symbol_id:
+                definitions=[d for d in definitions if d.get("symbol_id")==source_symbol_id]
+                if len(definitions)!=1:raise GuardError("requested symbol not in selected context")
+            for d in definitions:
+                k=(d["path"],d.get("symbol_id",d["name"]))
                 if k in seen:continue
                 if len(seen)>=2:break
                 seen.add(k);calls+=1
-                try:result["source_snippets"].append(snippet(self.api,r,d))
+                try:result["source_snippets"].append(snippet(self.api,r,d,source_offset))
                 except (GuardError,UnicodeError,ValueError):result["source_failures"].append({"path":d["path"],"name":d["name"],"reason":"source unavailable, ambiguous or exceeds budget"})
         check_head(self.api,r);calls+=1
         # Keep all uncertainty counts and policy; remove only optional detail with explicit count.

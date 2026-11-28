@@ -42,7 +42,8 @@ class TestPSI(unittest.TestCase):
         (self.git/'A.kt').write_bytes(SOURCE);(self.git/'plain.py').write_text('def keep():\n    return 1\n');git('add','.');git('commit','-qm','fixture');self.commit=git('rev-parse','HEAD');self.blob=git('rev-parse','HEAD:A.kt')
         self.db=self.p/'base.db';idx=SegmentedIndex(Ledger(self.db));res=idx.build('fixture/repo',self.git,self.commit)
         import sqlite3
-        with sqlite3.connect(self.db) as c:c.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        from contextlib import closing
+        with closing(sqlite3.connect(self.db)) as c:c.execute('PRAGMA wal_checkpoint(TRUNCATE)')
         self.rec={'repository_id':1,'repo':'fixture/repo','commit':self.commit,'parser':idx.version,'db_sha256':digest_file(self.db),'root_digest':res['root_digest']}
     def parse(self,raw=SOURCE):
         b=hashlib.sha1(f'blob {len(raw)}\0'.encode()+raw).hexdigest();return self.psi.parse('fixture/repo',self.commit,'A.kt',b,raw)
@@ -76,3 +77,26 @@ class TestPSI(unittest.TestCase):
                 assert path.endswith('/git/blobs/'+sym['blob'])
                 return {'sha':sym['blob'],'size':len(raw),'encoding':'base64','content':base64.b64encode(raw).decode()}
         self.assertEqual(snippet(API(),self.rec,sym)['source'],'fun target() = 1')
+    def test_large_class_continuation(self):
+        import base64
+        from eggithub.engineering_context import snippet
+        raw=('class Large {\n'+''.join('  fun f%d() = "😀"\n'%i for i in range(600))+'}\n').encode()
+        d=self.parse(raw);self.assertEqual(d['parser_status'],'PSI_PRIMARY_OK')
+        sym=next(x for x in d['symbols'] if x['name']=='Large');sym['path']='A.kt'
+        class API:
+            def base(self,repo):return '/repos/fixture/repo'
+            def call(self,method,path):return {'sha':sym['blob'],'size':len(raw),'encoding':'base64','content':base64.b64encode(raw).decode()}
+        p=snippet(API(),self.rec,sym);self.assertFalse(p['complete']);self.assertIsNotNone(p['next_offset']);chunks=[p['source']]
+        while p['next_offset'] is not None:
+            p=snippet(API(),self.rec,sym,p['next_offset']);chunks.append(p['source'])
+        self.assertEqual(''.join(chunks).encode(),raw[sym['start_byte']:sym['end_byte']])
+        with self.assertRaises(GuardError):snippet(API(),self.rec,sym,len(raw)+1)
+    def test_verified_transport(self):
+        import base64, copy
+        from eggithub.psi_transport import TransportedPSI
+        r={'repo':'fixture/repo','commit':self.commit,'path':'A.kt','blob':self.blob,'raw_base64':base64.b64encode(SOURCE).decode(),'ast':self.parse()}
+        p=TransportedPSI('fixture/repo',self.psi.version,[r]);dest=self.p/'transport.db'
+        d=migrate(self.rec,self.db,dest,p,p.read_blob,['A.kt']);self.assertGreater(d['symbols'],1)
+        tampered=copy.deepcopy(r);tampered['ast']['symbols'][0]['start_byte']+=1
+        with self.assertRaises(GuardError):TransportedPSI('fixture/repo',self.psi.version,[tampered])
+        with self.assertRaises(GuardError):TransportedPSI('foreign/repo',self.psi.version,[r])

@@ -43,7 +43,7 @@ class StoredIndexReader(SegmentedIndex):
         for path,item in self.iterate(self.repo,self.commit):
             data=item.get("ast",{})
             for s in data.get("symbols",[]):
-                if s["name"].casefold()==name.casefold() or s["name"].rsplit(".",1)[-1].casefold()==short:
+                if s["name"].casefold()==name.casefold() or s.get("qualified_name",s["name"]).casefold()==name.casefold() or s["name"].rsplit(".",1)[-1].casefold()==short:
                     dcount+=1
                     if len(definitions)<limit:definitions.append({"path":path,"blob":item["blob"],**s})
             for c in data.get("calls",[]):

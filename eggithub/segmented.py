@@ -187,7 +187,7 @@ class SegmentedIndex(CodeIndex):
         items=[];total=0
         for path,item in self.iterate(repo,commit):
             for s in item.get("ast",{}).get("symbols",[]):
-                if name.casefold() in s["name"].casefold():
+                if name.casefold() in s.get("qualified_name",s["name"]).casefold():
                     if offset<=total<offset+limit:items.append({"path":path,"blob":item["blob"],**s})
                     total+=1
         return {"commit":commit,"total":total,"items":items,"next_offset":offset+limit if offset+limit<total else None}

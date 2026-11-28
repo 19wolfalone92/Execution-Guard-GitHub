@@ -142,9 +142,9 @@ def make_server(api,ledger,verifier,issuer,resource,port=8000,catalog=None):
         from .engineering_context import EngineeringContext
         ctx=EngineeringContext(api,ledger,catalog)
         @mcp.tool(annotations=read)
-        def get_engineering_context(repo:str,branch:str,commit:str,names:list[str],paths:list[str]|None=None,budget:int=16384,include_source:bool=False,previous:str|None=None)->dict:
+        def get_engineering_context(repo:str,branch:str,commit:str,names:list[str],paths:list[str]|None=None,budget:int=16384,include_source:bool=False,previous:str|None=None,source_symbol_id:str|None=None,source_offset:int=0)->dict:
             """Read a verified operator-provisioned index, confirm live HEAD, and return bounded syntax context. FULL tests remain mandatory."""
-            return checked("get_engineering_context",repo,lambda:ctx.get(repo,branch,commit,names,paths,budget,include_source,previous))
+            return checked("get_engineering_context",repo,lambda:ctx.get(repo,branch,commit,names,paths,budget,include_source,previous,source_symbol_id,source_offset))
     return mcp
 
 def main():

@@ -6,7 +6,9 @@ import hashlib, json, os, tempfile, time
 from pathlib import Path
 from .core import GuardError
 from .code_index import packed, sha
-from .segmented import SEGMENT, MAX_BODY, MAX_DISK
+from .segmented import SEGMENT, MAX_DISK
+# Explicit per-file bound for richer PSI metadata; general Tree-sitter AST limit unchanged.
+PSI_MAX_BODY=4*1024*1024
 from .state_backup import restore, digest_file, check
 from .stored_index import StoredIndexReader
 from .durable import Ledger
@@ -46,7 +48,7 @@ def migrate(record, source, destination, parser, read_blob, paths):
                         old_error=json.loads(body).get('error') if body else None
                         if data['parser_status']=='PSI_PRIMARY_OK' and old_error:data['parser_status']='PSI_FALLBACK_OK'
                         new_status=data['parser_status']; body=packed(data)
-                        if len(body.encode())>MAX_BODY:raise GuardError('migrated AST exceeds budget')
+                        if len(body.encode())>PSI_MAX_BODY:raise GuardError('migrated AST exceeds budget')
                         db.execute('INSERT INTO psi_migration VALUES(?,?,?,?,?,?,?,?)',(*key,path,status,old_error,new_status,blob))
                         history.append({'path':path,'blob':blob,'old_status':status,'old_error':old_error,'new_status':new_status,'symbols':len(data['symbols'])})
                         status='PARSED';digest=sha(body.encode());found.add(path);changed+=1
@@ -63,7 +65,8 @@ def migrate(record, source, destination, parser, read_blob, paths):
             root=manifest.hexdigest();db.execute("UPDATE seg_snap SET state='READY',total=?,root_digest=? WHERE repo=? AND sha=? AND version=?",(old_summary['files'],root,*key))
         # Flush SQLite WAL before hashing and publishing a single portable DB.
         import sqlite3
-        with sqlite3.connect(candidate) as db:
+        from contextlib import closing
+        with closing(sqlite3.connect(candidate)) as db:
             if db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0]!=0:raise GuardError('migration checkpoint busy')
             db.execute('PRAGMA journal_mode=DELETE')
         check(candidate); digest=digest_file(candidate)

@@ -84,7 +84,7 @@ def compiler(root,version):
     psi_src=dst/"EGPsiIndex.java";psi_src.write_text(psi_text)
     run(["javac","-proc:none","-cp",allcp,"-d",classes,psi_src])
     return ("java",allcp,classes,{"version":version,"sha256":h,"digest_source":"pinned release asset metadata" if version in PIN else "official release checksum asset","shaded":shaded,"original_helper_exit":probe.returncode,"original_helper_diagnostic":diagnostic,"helper":"Java PSI"})
-def main():
+def main(export=None):
     out=[];toolchains={};started=time.perf_counter()
     with tempfile.TemporaryDirectory() as t:
         root=Path(t)
@@ -123,6 +123,9 @@ def main():
                 actual={(s["name"],s["start"],s["end"]) for s in integrated["symbols"]}
                 missing=set(ranges)-actual
                 assert not missing, (repo,path,len(missing))
+                if export is not None:
+                    import base64
+                    export.append({"repo":("19wolfalone92/"+repo).lower(),"commit":commit,"path":path,"blob":blob,"raw_base64":base64.b64encode(raw).decode(),"ast":integrated})
                 big=size>128*1024
                 observed=None;locations=[]
                 if not big:
@@ -140,6 +143,12 @@ def main():
                     "integrated_legacy_ranges_missing":len(missing),"integrated_semantic_status":integrated["semantic_status"],"classification":classification,
                     "wall_seconds":time.perf_counter()-begin,"scope":"compiler PSI syntax only; no symbol binding, no change to original index parser identity"})
         assert len(out)==17
+        if export is not None:
+            import sys
+            for version in toolchains:
+                env={**os.environ,"EG_TEST_KOTLIN_HOME":str(root/version/"kotlinc"),"EG_TEST_KOTLIN_VERSION":version}
+                result=subprocess.run([sys.executable,"-m","unittest","tests.test_psi_migration","-v"],env=env,check=True,capture_output=True,timeout=120)
+                print("PSI_FIXTURE_TESTS="+version+"\n"+result.stderr.decode("utf-8","replace"),flush=True)
     Path("evidence/kotlin-original-qualification.json").write_text(json.dumps({"files":out,"wall_seconds":time.perf_counter()-started},indent=2)+"\n")
     print("KOTLIN_PSI="+json.dumps([{"repo":r["repo"],"path":r["path"],"category":r["category"],"psi_errors":r["psi_errors"],"definitions":r["psi_definition_count"],"classification":r["classification"]} for r in out],separators=(",",":")))
 if __name__=="__main__":main()

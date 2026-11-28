@@ -1,0 +1,27 @@
+name: One-time PSI transport qualification
+on:
+  push:
+    branches: ['qualification/psi-transport-20261128']
+    paths: ['tests/psi-transport-recipient.pem', 'tests/psi_transport_qualification.py', '.github/workflows/psi-transport-qualification.yml']
+permissions:
+  contents: read
+jobs:
+  transport:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - run: python3 -m venv .venv
+      - run: .venv/bin/python -m pip install -r requirements-index.txt
+      - run: mkdir -p evidence && .venv/bin/python -m tests.psi_transport_qualification
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: owner-encrypted-psi-transport
+          path: |
+            evidence/psi-transfer.cms
+            evidence/psi-transfer-manifest.json
+            evidence/kotlin-original-qualification.json
+          retention-days: 1
+          if-no-files-found: error
