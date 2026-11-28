@@ -25,7 +25,7 @@ def main():
     durable = DurableDispatch(client, ledger) if ledger else None
     mutations = RunMutations(client,durable.ledger) if durable else None
     scheduler = Scheduler(durable.ledger) if durable else None
-    index = CodeIndex(ledger) if ledger else None
+    index = CodeIndex(ledger,multilingual=os.environ.get("EG_INDEX_MULTILINGUAL")=="1") if ledger else None
     index_repo = os.environ.get("EG_INDEX_REPO","").lower()
     index_root = os.environ.get("EG_INDEX_ROOT")
     if client.allow_mutations and durable is None:

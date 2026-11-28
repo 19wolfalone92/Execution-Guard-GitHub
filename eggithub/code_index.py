@@ -68,8 +68,14 @@ def parse(path,raw):
     except RecursionError:return {"symbols":[],"imports":[],"calls":[],"uncertain":True,"error":"depth_limit"}
     return {"symbols":symbols,"imports":sorted(imports),"calls":calls,"uncertain":uncertain,"error":None}
 class CodeIndex:
-    def __init__(self,ledger):
+    def __init__(self,ledger,multilingual=False):
         self.ledger=ledger
+        self.multi=None
+        self.version=VERSION
+        if multilingual:
+            from . import multilingual as multi
+            self.multi=multi
+            self.version=VERSION+"|multi-1|"+multi.versions()
         with ledger.tx() as db:
             db.execute("CREATE TABLE IF NOT EXISTS code_snapshot_v2(repo TEXT,commit_sha TEXT,version TEXT,manifest TEXT,digest TEXT,PRIMARY KEY(repo,commit_sha,version))")
             db.execute("CREATE TABLE IF NOT EXISTS code_ast(repo TEXT,path TEXT,blob TEXT,version TEXT,body TEXT,digest TEXT,PRIMARY KEY(repo,path,blob,version))")
@@ -89,10 +95,10 @@ class CodeIndex:
         parsed=reused=total=ast_bytes=0
         with self.ledger.tx() as db:
             for path,item in files.items():
-                if not path.endswith(".py") or item["mode"] not in ("100644","100755"):continue
+                if (not path.endswith(".py") and not (self.multi and self.multi.supports(path))) or item["mode"] not in ("100644","100755"):continue
                 blob=item["blob"]
                 if not re.fullmatch(r"[a-f0-9]{40}",blob):raise GuardError("unsupported Git object hash")
-                row=db.execute("SELECT body,digest FROM code_ast WHERE repo=? AND path=? AND blob=? AND version=?",(repo,path,blob,VERSION)).fetchone()
+                row=db.execute("SELECT body,digest FROM code_ast WHERE repo=? AND path=? AND blob=? AND version=?",(repo,path,blob,self.version)).fetchone()
                 if row and sha(row["body"].encode())==row["digest"]:
                     reused+=1; data=json.loads(row["body"])
                 else:
@@ -100,28 +106,34 @@ class CodeIndex:
                     if size>MAX_FILE or total+size>MAX_BYTES:raise GuardError("source budget exceeded")
                     raw=git(root,"cat-file","blob",blob);total+=len(raw)
                     if len(raw)!=size:raise GuardError("object size mismatch")
-                    data=parse(path,raw);parsed+=1
+                    if path.endswith(".py"):
+                        data=parse(path,raw)
+                        data["language"]="python"
+                    else:
+                        try:data=self.multi.parse(path,raw)
+                        except UnicodeError:data={"symbols":[],"imports":[],"calls":[],"uncertain":True,"error":"invalid_utf8","language":"unknown"}
+                    parsed+=1
                     body=packed(data)
                     if len(body.encode())>MAX_FILE*4:raise GuardError("AST budget exceeded")
-                    db.execute("INSERT OR REPLACE INTO code_ast VALUES (?,?,?,?,?,?)",(repo,path,blob,VERSION,body,sha(body.encode())))
+                    db.execute("INSERT OR REPLACE INTO code_ast VALUES (?,?,?,?,?,?)",(repo,path,blob,self.version,body,sha(body.encode())))
                 ast_bytes+=len(packed(data).encode())
                 if ast_bytes>8*MAX_BYTES:raise GuardError("total AST budget exceeded")
                 item["parsed"]=True
             manifest=packed(files)
-            db.execute("INSERT OR REPLACE INTO code_snapshot_v2 VALUES (?,?,?,?,?)",(repo,commit,VERSION,manifest,sha(manifest.encode())))
+            db.execute("INSERT OR REPLACE INTO code_snapshot_v2 VALUES (?,?,?,?,?)",(repo,commit,self.version,manifest,sha(manifest.encode())))
         return {"commit":commit,"files":len(files),"parsed":parsed,"reused":reused,"source_bytes_read":total,
-                "wall_seconds":time.perf_counter()-start,"cpu_seconds":time.process_time()-cpu,"parser":VERSION,
-                "scope":"Python AST; other Git paths indexed by metadata only"}
+                "wall_seconds":time.perf_counter()-start,"cpu_seconds":time.process_time()-cpu,"parser":self.version,
+                "scope":"Python AST plus optional pinned syntax parsers; unresolved bindings" if self.multi else "Python AST; other Git paths indexed by metadata only"}
     def load(self,repo,commit):
         require_sha(commit)
         with self.ledger.tx() as db:
-            row=db.execute("SELECT manifest,digest FROM code_snapshot_v2 WHERE repo=? AND commit_sha=? AND version=?",(repo,commit,VERSION)).fetchone()
+            row=db.execute("SELECT manifest,digest FROM code_snapshot_v2 WHERE repo=? AND commit_sha=? AND version=?",(repo,commit,self.version)).fetchone()
             if not row:raise GuardError("snapshot not found")
             if sha(row["manifest"].encode())!=row["digest"]:raise GuardError("snapshot integrity failure")
             manifest=json.loads(row["manifest"])
             for path,item in manifest.items():
                 if not item.get("parsed"):continue
-                rec=db.execute("SELECT body,digest FROM code_ast WHERE repo=? AND path=? AND blob=? AND version=?",(repo,path,item["blob"],VERSION)).fetchone()
+                rec=db.execute("SELECT body,digest FROM code_ast WHERE repo=? AND path=? AND blob=? AND version=?",(repo,path,item["blob"],self.version)).fetchone()
                 if not rec or sha(rec["body"].encode())!=rec["digest"]:raise GuardError("index integrity failure")
                 item["ast"]=json.loads(rec["body"])
             return manifest
@@ -139,7 +151,7 @@ class CodeIndex:
         s=matches[0]
         raw=git(root,"cat-file","blob",item["blob"])
         lines=raw.decode("utf-8").splitlines(keepends=True)
-        snippet="".join(lines[s["start"]-1:s["end"]])
+        snippet=raw[s["start_byte"]:s["end_byte"]].decode("utf-8") if "start_byte" in s else "".join(lines[s["start"]-1:s["end"]])
         if len(snippet.encode())>16384:raise GuardError("symbol exceeds response budget")
         return {"commit":commit,"path":path,"blob":item["blob"],"symbol":s,"source":snippet,
                 "source_bytes":len(raw),"snippet_bytes":len(snippet.encode()),"untrusted_source":True}

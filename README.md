@@ -49,3 +49,6 @@ Set EG_INDEX_REPO to the one permitted repository and EG_INDEX_ROOT to a trusted
 0.4.2 protocol correction: plan_dag returns an object with a batches field rather than a bare nested list, because the SDK flattens nested list content and loses batch boundaries. The Python dag_batches function is unchanged. MCP clients must read the batches field.
 
 0.4.3: separate read-only Streamable HTTP resource-server candidate, owner-bound external OAuth introspection and request limits. See docs/remote-http-candidate.md; no remote deployment or actual issuer enrollment has occurred.
+
+## 0.5.0
+The owner-authorized single-file bootstrap on main was exercised by a native, repository-scoped GitHub Actions token using the fixed one-shot qualification workflow. Optional multilingual indexing: install requirements-index.txt and set EG_INDEX_MULTILINGUAL=1. Python uses stdlib AST, Kotlin/Java/JS/TS use pinned tree-sitter grammar syntax; XML and JSON are bounded structural metadata. Bindings, overload resolution, cross-language calls and Android lifecycle correctness are unqualified; conservative FULL regression remains mandatory. Optional dependencies are not silently required by the original Python-only mode. Remote production activation still needs an authorized host and private registration.
