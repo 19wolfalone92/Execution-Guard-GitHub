@@ -1,10 +1,10 @@
-# Execution Guard GitHub 0.1.0
+# Execution Guard GitHub 0.2.0
 
 A bounded engineering control plane for GitHub Actions, designed to complement the existing ChatGPT GitHub connector, not replace it.
 
 ## Implemented
 - Read workflow runs, run jobs, artifact metadata and API rate limits.
-- Dispatch an explicitly configured workflow on an allowed branch, with no arbitrary inputs.
+- Durable dispatch for an explicitly configured correlation-aware workflow; fixed task ID and expected SHA inputs only.
 - Cancel or rerun failed jobs only for runs belonging to an explicitly configured workflow and branch.
 - Explicit mutation opt-in; repository isolation; bounded output; no secret logging.
 - Local stdio MCP adapter (optional official Python MCP SDK).
@@ -24,3 +24,8 @@ Use a fine-grained credential scoped to selected repositories with Actions read 
 Dispatch reports API acceptance, not completion. Query runs and verify the actual head SHA and conclusion separately. Every mutation requires an expected full commit SHA; dispatch preflights the branch head, but branch refs are mutable and the REST API does not provide an atomic compare-and-dispatch. Verify the resulting run head before accepting evidence. Cancel and rerun also require same-repository push or workflow_dispatch provenance, never fork or PR runs. No automatic retries of writes, no automatic merge, no release publication, no arbitrary shell commands. Rate limits are reported, not bypassed. Artifact metadata is not proof of artifact integrity. No remote MCP deployment or live authorization has been qualified.
 
 CI runs isolated unit tests, a local MCP protocol smoke test and a live read-only API smoke test on pull requests. The live test uses only the ephemeral repository-scoped GITHUB_TOKEN with contents/actions read permissions. Public source remains public during development by owner instruction; production credentials and private project material must remain external.
+
+## 0.2 candidate scope
+Set EG_GITHUB_DB to a persistent, access-controlled SQLite file outside the repository. The stdio server requires it in mutation mode. Use a unique idempotency key for each authorized dispatch. An ambiguous response is never retried; reconcile by exact run title, repository, branch, workflow and commit. A successful task confirms workflow and jobs only, not artifact integrity. A crash before sending may leave a permanently unresolved task; this is intentional fail-closed behavior. Cancellation and failed-job rerun are legacy bounded calls, not yet durable. SQLite is single-host storage; no cloud hosting or multi-host lock claim. The workflow must exist on the default branch and implement the correlation and SHA guard contract before live dispatch. Do not merge solely to qualify this candidate.
+
+DAG batches, content fingerprints, bounded ZIP verification (no extraction), and log classification are building blocks, not yet a distributed scheduler, cache service or artifact downloader. Diagnostic categories are hypotheses, never verified causes. See docs/capabilities.md.

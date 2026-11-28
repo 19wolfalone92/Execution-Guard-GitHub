@@ -1,7 +1,15 @@
 name: Qualification
+run-name: ${{ inputs.eg_task_id != '' && format('eg:{0}', inputs.eg_task_id) || github.event_name }}
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      eg_task_id:
+        required: true
+        type: string
+      eg_expected_sha:
+        required: true
+        type: string
 permissions:
   contents: read
   actions: read
@@ -13,6 +21,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Validate requested SHA
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          EXPECTED_SHA: ${{ inputs.eg_expected_sha }}
+          TASK_ID: ${{ inputs.eg_task_id }}
+        run: |
+          [[ "$TASK_ID" =~ ^[0-9a-f-]{36}$ && "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
