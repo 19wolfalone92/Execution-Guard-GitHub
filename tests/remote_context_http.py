@@ -9,8 +9,9 @@ async def main():
         f=Fixture(t)
         verifier=IntrospectionVerifier(ISSUER,RESOURCE,ISSUER+"/introspect",OWNER,"fixture","secret",request=lambda token:claims() if token=="good" else None)
         mcp=make_server(f.api,f.ledger,verifier,ISSUER,RESOURCE,catalog=f.catalog)
+        app=mcp.streamable_http_app()
         async with mcp.session_manager.run():
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=BodyLimit(mcp.streamable_http_app())),base_url="https://eg.example.invalid") as client:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=BodyLimit(app)),base_url="https://eg.example.invalid") as client:
                 h={"Accept":"application/json, text/event-stream","Content-Type":"application/json","Authorization":"Bearer good"}
                 async def rpc(method,params,id=1,headers=None):
                     r=await client.post("/mcp",json={"jsonrpc":"2.0","id":id,"method":method,"params":params},headers=headers or h)

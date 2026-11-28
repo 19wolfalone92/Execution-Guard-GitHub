@@ -53,6 +53,7 @@ class IndexCatalog:
         p=self.root/r["database"]
         try:s=p.lstat()
         except OSError:raise GuardError("index file absent") from None
+        if any(Path(str(p)+ext).exists() for ext in ("-wal","-shm","-journal")):raise GuardError("unexpected database sidecar")
         if not stat.S_ISREG(s.st_mode) or p.resolve().parent!=self.root or s.st_size!=r["db_bytes"]:raise GuardError("index path or size mismatch")
         reader=StoredIndexReader(p,r["repo"],commit,r["parser"],r["db_sha256"])
         with reader.ledger.tx() as db:
@@ -96,8 +97,9 @@ def select_context(reader,names,paths,limit=24):
     def add(items,value,count):
         totals[count]+=1
         if len(items)<limit:items.append(value)
-    selected=set(paths)
+    selected=set(paths);deadline=time.monotonic()+20;metadata_bytes=0
     for p,item in reader.iterate(reader.repo,reader.commit):
+        if time.monotonic()>deadline:raise GuardError("context scan deadline")
         totals["files"]+=1
         if item["size"]>=0:totals["source_bytes"]+=item["size"]
         a=item.get("ast",{})
@@ -105,6 +107,8 @@ def select_context(reader,names,paths,limit=24):
         if a.get("error"):add(errors,{"path":p,"error":a["error"]},"parse_errors")
         files[p]=(item["blob"],item["size"])
         imports[p]=[x for x in a.get("imports",[]) if isinstance(x,str)][:256]
+        metadata_bytes+=len(p.encode())+sum(len(x.encode()) for x in imports[p])
+        if metadata_bytes>8*1024*1024:raise GuardError("context metadata budget")
         for s in a.get("symbols",[]):
             if s["name"].casefold() in keys or s["name"].rsplit(".",1)[-1].casefold() in short:
                 add(defs,{"path":p,"blob":item["blob"],**s},"definitions")
@@ -119,15 +123,13 @@ def select_context(reader,names,paths,limit=24):
     stems={PurePosixPath(p).stem.casefold() for p in selected}
     direct=[];reverse=[];edge_count=0
     for p,specs in imports.items():
+        if time.monotonic()>deadline:raise GuardError("context graph deadline")
         for spec in specs:
             tokens=set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*",spec.casefold()))
-            for q in sorted(selected):
-                if p==q:continue
-                matched=any(spec==m or spec.startswith(m+".") for m,v in targets.items() if v==q) or PurePosixPath(q).stem.casefold() in tokens
-                if matched:
-                    edge_count+=1
-                    if len(reverse)<limit and p not in reverse:reverse.append(p)
-                    break
+            matched=bool(stems.intersection(tokens)) or any(spec==m or spec.startswith(m+".") for m in targets)
+            if matched and p not in selected:
+                edge_count+=1
+                if len(reverse)<limit and p not in reverse:reverse.append(p)
             if p in selected and len(direct)<limit:
                 direct.append({"path":p,"import":spec})
         parts=PurePosixPath(p).parts

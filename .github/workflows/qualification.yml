@@ -28,7 +28,7 @@ jobs:
           - group: core
             modules: tests.test_core
           - group: durable
-            modules: tests.test_durable tests.test_resources tests.test_v03 tests.test_live_helpers tests.test_persistence tests.test_code_index tests.test_selection tests.test_reconcile_worker tests.test_segmented tests.test_governor tests.test_state_backup tests.test_index_sync tests.test_large_files tests.test_stored_index tests.test_workspace
+            modules: tests.test_durable tests.test_resources tests.test_v03 tests.test_live_helpers tests.test_persistence tests.test_code_index tests.test_selection tests.test_reconcile_worker tests.test_segmented tests.test_governor tests.test_state_backup tests.test_index_sync tests.test_large_files tests.test_stored_index tests.test_workspace tests.test_index_delta
     steps:
       - name: Validate requested SHA
         if: github.event_name == 'workflow_dispatch'
@@ -72,6 +72,7 @@ jobs:
       - run: .venv/bin/python -m pip install -r requirements-index.txt
       - run: .venv/bin/python -m tests.multilingual_qualification
       - run: .venv/bin/python -m tests.public_index_qualification
+      - run: .venv/bin/python -m tests.index_delta_qualification
       - run: .venv/bin/python -m tests.live_index_sync
         env:
           EG_GITHUB_TOKEN: ${{ github.token }}

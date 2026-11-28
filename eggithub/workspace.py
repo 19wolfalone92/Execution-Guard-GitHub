@@ -73,7 +73,7 @@ class Workspaces:
             if state=="SUCCEEDED":
                 spec=json.loads(r["spec"])
                 if not isinstance(result,dict) or result.get("commit")!=spec["commit"] or result.get("repository_id")!=spec["repository_id"] or result.get("repo")!=r["repo"] or result.get("branch")!=spec["branch"]:raise GuardError("workspace result identity")
-                hex64(result.get("digest"))
+                if result.get("unchanged") is not False or hex64(result.get("digest"))!=sha(packed({k:v for k,v in result.items() if k not in {"digest","unchanged"}}).encode()):raise GuardError("workspace result digest")
                 body=packed(result)
                 if len(body.encode())>spec["budget"]:raise GuardError("workspace result budget")
                 extra["result"]=body
