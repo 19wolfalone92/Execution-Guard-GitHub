@@ -16,14 +16,16 @@ async def main():
             tools = {t.name for t in (await session.list_tools()).tools}
             assert tools == {"list_runs","get_run","list_jobs","list_artifacts","get_rate_limit",
                              "dispatch_workflow","cancel_run","rerun_failed_jobs","get_task","reconcile_task","task_history",
-                             "list_workflows","list_runners","list_caches","plan_dag","build_fingerprint","diagnose_log"}, tools
+                             "list_workflows","list_runners","list_caches","plan_dag","build_fingerprint","diagnose_log","reconcile_mutation","get_mutation","get_resource_usage"}, tools
             denied = await session.call_tool("list_runs", {"repo":"unauthorized/repository"})
             assert denied.isError, denied
             readonly = await session.call_tool("dispatch_workflow", {
                 "repo":"19wolfalone92/Execution-Guard-GitHub","workflow":"qualification.yml",
                 "branch":"main","expected_sha":"a"*40,"idempotency_key":"test-key-0001"})
             assert readonly.isError, readonly
-            print("MCP initialize/list_tools: 17/17; isolation/read-only negative calls: 2/2")
+            meter = await session.call_tool("get_resource_usage", {})
+            assert not meter.isError and meter.structuredContent["api_calls"] == 0, meter
+            print("MCP initialize/list_tools: 20/20; isolation/read-only negative calls: 2/2")
 
 if __name__ == "__main__":
     asyncio.run(asyncio.wait_for(main(), timeout=30))

@@ -14,10 +14,39 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: qualification-${{ github.ref }}
+  group: qualification-${{ github.event_name == 'workflow_dispatch' && inputs.eg_task_id || github.ref }}
   cancel-in-progress: true
 jobs:
+  matrix-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - group: core
+            modules: tests.test_core
+          - group: durable
+            modules: tests.test_durable tests.test_resources
+    steps:
+      - name: Validate requested SHA
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          EXPECTED_SHA: ${{ inputs.eg_expected_sha }}
+          TASK_ID: ${{ inputs.eg_task_id }}
+        run: |
+          [[ "$TASK_ID" =~ ^[0-9a-f-]{36}$ && "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Run independent test partition
+        env:
+          TEST_MODULES: ${{ matrix.modules }}
+        run: python3 -m unittest -v $TEST_MODULES
   tests:
+    needs: matrix-tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -31,7 +60,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - run: python3 -m unittest discover -s tests -v
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - run: python3 -m tests.benchmark
       - run: python3 -m compileall -q eggithub tests
       - run: python3 -m venv .venv
       - run: .venv/bin/python -m pip install -r requirements-mcp.txt
@@ -39,3 +69,24 @@ jobs:
       - run: python3 -m tests.smoke_live
         env:
           EG_GITHUB_TOKEN: ${{ github.token }}
+      - name: Package exact source and verify archive
+        run: |
+          git archive --format=zip --output=evidence/source.zip HEAD
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          from eggithub.engines import verify_zip
+          p=Path("evidence/source.zip")
+          data=p.read_bytes()
+          result=verify_zip(data,hashlib.sha256(data).hexdigest())
+          result["source_commit"]=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
+          Path("evidence/source-manifest.json").write_text(json.dumps(result,indent=2)+"\n")
+          print("SOURCE_MANIFEST="+json.dumps(result,separators=(",",":")))
+          PY
+          (cd evidence && sha256sum benchmark.json source.zip source-manifest.json > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qualification-evidence
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: error

@@ -10,9 +10,11 @@ from .core import GuardError, require_sha
 
 def fingerprint(repo, sha, adapter, inputs):
     require_sha(sha)
+    if not isinstance(adapter,str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}",adapter):
+        raise GuardError("invalid adapter")
     if not isinstance(inputs,dict) or len(inputs)>1000:
         raise GuardError("invalid fingerprint inputs")
-    if any(not isinstance(k,str) or not isinstance(v,str) or not re.fullmatch(r"[0-9a-f]{64}",v) for k,v in inputs.items()):
+    if any(not isinstance(k,str) or not 1<=len(k)<=256 or not isinstance(v,str) or not re.fullmatch(r"[0-9a-f]{64}",v) for k,v in inputs.items()):
         raise GuardError("input values must be SHA-256 digests")
     return hashlib.sha256(json.dumps([repo.lower(),sha,adapter,inputs],sort_keys=True,separators=(",",":")).encode()).hexdigest()
 

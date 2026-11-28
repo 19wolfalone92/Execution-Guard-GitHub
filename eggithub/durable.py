@@ -1,5 +1,4 @@
 """Persistent, fail-closed dispatch ledger; no automatic replay of ambiguous writes."""
-import hashlib
 import json
 import sqlite3
 import time
@@ -17,7 +16,7 @@ EDGES = {
     "DISPATCHING": {"DISPATCHED", "UNKNOWN", "RECOVERING"},
     "DISPATCHED": {"RECOVERING"}, "RUNNING": {"RECOVERING"},
     "UNKNOWN": {"RECOVERING"}, "INTERRUPTED": {"RECOVERING"},
-    "RECOVERING": {"UNKNOWN", "DISPATCHED", "RUNNING", "VERIFYING", "FAILED", "CANCELLED", "BLOCKED"},
+    "RECOVERING": {"RECOVERING", "UNKNOWN", "DISPATCHED", "RUNNING", "VERIFYING", "FAILED", "CANCELLED", "BLOCKED"},
     "VERIFYING": {"SUCCEEDED", "FAILED", "BLOCKED", "RECOVERING"},
 }
 
@@ -139,8 +138,7 @@ class DurableDispatch:
         # Do not race a live dispatcher (transport has a 20s timeout).
         if row["state"] in {"DISPATCHING","RECOVERING"} and time.time()-row["updated"] < 60:
             return row
-        if row["state"] != "RECOVERING":
-            row = self.ledger.advance(row,"RECOVERING","read-only reconciliation")
+        row = self.ledger.advance(row,"RECOVERING","read-only reconciliation lease renewed")
         workflow,branch,sha = json.loads(row["spec"])
         # Exact correlation is a contract of the allowlisted workflow.
         # A bounded scan can miss a run; absence is never permission to resend.
