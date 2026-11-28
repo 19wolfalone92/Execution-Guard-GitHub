@@ -1,0 +1,146 @@
+[
+  {
+    "project_id": "williams-bot",
+    "repository": "19wolfalone92/Williams",
+    "repository_id": 1403050130,
+    "enabled": false,
+    "allowed_branches": [],
+    "allowed_workflows": [],
+    "allowed_operations": [],
+    "resource_budget": {
+      "remote_runs": 0,
+      "max_parallel": 0
+    },
+    "cache_namespace": "williams-bot",
+    "artifact_namespace": "williams-bot",
+    "security_policy": "deny_all_until_explicit_project_approval",
+    "acceptance_gates": [],
+    "recovery_policy": "reconcile_only_no_ambiguous_retry"
+  },
+  {
+    "project_id": "williams-ai",
+    "repository": "19wolfalone92/Williams-AI",
+    "repository_id": 1430116428,
+    "enabled": false,
+    "allowed_branches": [],
+    "allowed_workflows": [],
+    "allowed_operations": [],
+    "resource_budget": {
+      "remote_runs": 0,
+      "max_parallel": 0
+    },
+    "cache_namespace": "williams-ai",
+    "artifact_namespace": "williams-ai",
+    "security_policy": "deny_all_until_explicit_project_approval",
+    "acceptance_gates": [],
+    "recovery_policy": "reconcile_only_no_ambiguous_retry"
+  },
+  {
+    "project_id": "wolfie-english",
+    "repository": "19wolfalone92/English",
+    "repository_id": 1427033368,
+    "enabled": false,
+    "allowed_branches": [],
+    "allowed_workflows": [],
+    "allowed_operations": [],
+    "resource_budget": {
+      "remote_runs": 0,
+      "max_parallel": 0
+    },
+    "cache_namespace": "wolfie-english",
+    "artifact_namespace": "wolfie-english",
+    "security_policy": "deny_all_until_explicit_project_approval",
+    "acceptance_gates": [],
+    "recovery_policy": "reconcile_only_no_ambiguous_retry"
+  },
+  {
+    "project_id": "execution-guard",
+    "repository": "19wolfalone92/Execution-Guard",
+    "repository_id": 1471469300,
+    "enabled": false,
+    "allowed_branches": [],
+    "allowed_workflows": [],
+    "allowed_operations": [],
+    "resource_budget": {
+      "remote_runs": 0,
+      "max_parallel": 0
+    },
+    "cache_namespace": "execution-guard",
+    "artifact_namespace": "execution-guard",
+    "security_policy": "deny_all_until_explicit_project_approval",
+    "acceptance_gates": [],
+    "recovery_policy": "reconcile_only_no_ambiguous_retry"
+  },
+  {
+    "project_id": "execution-guard-pro",
+    "repository": "19wolfalone92/Execution-Guard",
+    "repository_id": 1471469300,
+    "enabled": false,
+    "allowed_branches": [],
+    "allowed_workflows": [],
+    "allowed_operations": [],
+    "resource_budget": {
+      "remote_runs": 0,
+      "max_parallel": 0
+    },
+    "cache_namespace": "execution-guard-pro",
+    "artifact_namespace": "execution-guard-pro",
+    "security_policy": "deny_all_until_explicit_project_approval",
+    "acceptance_gates": [],
+    "recovery_policy": "reconcile_only_no_ambiguous_retry"
+  },
+  {
+    "project_id": "execution-guard-lab",
+    "repository": "19wolfalone92/Execution-Guard-Lab",
+    "repository_id": 1473573556,
+    "enabled": false,
+    "allowed_branches": [],
+    "allowed_workflows": [],
+    "allowed_operations": [],
+    "resource_budget": {
+      "remote_runs": 0,
+      "max_parallel": 0
+    },
+    "cache_namespace": "execution-guard-lab",
+    "artifact_namespace": "execution-guard-lab",
+    "security_policy": "deny_all_until_explicit_project_approval",
+    "acceptance_gates": [],
+    "recovery_policy": "reconcile_only_no_ambiguous_retry"
+  },
+  {
+    "project_id": "execution-bridge",
+    "repository": "19wolfalone92/Execution-Bridge",
+    "repository_id": 1470287377,
+    "enabled": false,
+    "allowed_branches": [],
+    "allowed_workflows": [],
+    "allowed_operations": [],
+    "resource_budget": {
+      "remote_runs": 0,
+      "max_parallel": 0
+    },
+    "cache_namespace": "execution-bridge",
+    "artifact_namespace": "execution-bridge",
+    "security_policy": "deny_all_until_explicit_project_approval",
+    "acceptance_gates": [],
+    "recovery_policy": "reconcile_only_no_ambiguous_retry"
+  },
+  {
+    "project_id": "execution-guard-github",
+    "repository": "19wolfalone92/Execution-Guard-GitHub",
+    "repository_id": 1475561872,
+    "enabled": false,
+    "allowed_branches": [],
+    "allowed_workflows": [],
+    "allowed_operations": [],
+    "resource_budget": {
+      "remote_runs": 0,
+      "max_parallel": 0
+    },
+    "cache_namespace": "execution-guard-github",
+    "artifact_namespace": "execution-guard-github",
+    "security_policy": "deny_all_until_explicit_project_approval",
+    "acceptance_gates": [],
+    "recovery_policy": "reconcile_only_no_ambiguous_retry"
+  }
+]

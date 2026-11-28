@@ -15,12 +15,13 @@ from .engines import dag_batches, fingerprint, diagnose
 from mcp.types import ToolAnnotations
 
 def main():
-    meter = ResourceMeter()
+    db_path = os.environ.get("EG_GITHUB_DB")
+    ledger = Ledger(db_path) if db_path else None
+    meter = ResourceMeter(ledger=ledger)
     with open(os.environ["EG_GITHUB_CONFIG"], encoding="utf-8") as file:
         client = GitHub(os.environ["EG_GITHUB_TOKEN"], json.load(file), meter)
     server = FastMCP("Execution Guard GitHub")
-    db_path = os.environ.get("EG_GITHUB_DB")
-    durable = DurableDispatch(client, Ledger(db_path)) if db_path else None
+    durable = DurableDispatch(client, ledger) if ledger else None
     mutations = RunMutations(client,durable.ledger) if durable else None
     scheduler = Scheduler(durable.ledger) if durable else None
     if client.allow_mutations and durable is None:
@@ -170,6 +171,12 @@ def main():
         result=summarize(repo.lower(),run["head_sha"],run_id,job_id,log,level,offset,limit)
         result["source"]["provenance"]="GitHub API run/job association and downloaded log; no attestation"
         return result
+
+    @server.tool(annotations=read_only)
+    def get_persistent_usage(repo: str) -> dict:
+        client.base(repo)
+        if ledger is None: raise GuardError("persistent accounting disabled")
+        return meter.persistent_snapshot(repo)
 
     server.run(transport="stdio")
 

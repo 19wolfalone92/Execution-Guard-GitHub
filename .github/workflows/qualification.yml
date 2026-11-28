@@ -28,7 +28,7 @@ jobs:
           - group: core
             modules: tests.test_core
           - group: durable
-            modules: tests.test_durable tests.test_resources tests.test_v03 tests.test_live_helpers
+            modules: tests.test_durable tests.test_resources tests.test_v03 tests.test_live_helpers tests.test_persistence
     steps:
       - name: Validate requested SHA
         if: github.event_name == 'workflow_dispatch'
@@ -92,5 +92,53 @@ jobs:
         with:
           name: qualification-evidence
           path: evidence/
+          retention-days: 7
+          if-no-files-found: error
+  fixture-builds:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: python3 -m tests.fixture_builds
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: fixture-builds
+          path: fixture-evidence/
+          retention-days: 7
+          if-no-files-found: error
+  android-fixture:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Verify fixed Gradle distribution and build debug fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          curl --fail --location --silent --show-error --max-time 120 https://services.gradle.org/distributions/gradle-8.9-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          echo "d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/gradle-8.9/bin/gradle" -p fixtures/android --no-daemon --console=plain assembleDebug
+      - run: python3 -m tests.verify_fixture_apk
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: android-fixture
+          path: android-evidence/
           retention-days: 7
           if-no-files-found: error

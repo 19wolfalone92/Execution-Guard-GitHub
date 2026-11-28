@@ -16,7 +16,9 @@ TERMINAL={"SUCCEEDED","FAILED","BLOCKED","CANCELLED"}
 NAME=re.compile(r"[A-Za-z0-9_-]{1,48}")
 
 class Scheduler:
-    def __init__(self,ledger):
+    def __init__(self,ledger,lease_seconds=30):
+        if type(lease_seconds) is not int or not 1<=lease_seconds<=30: raise GuardError('invalid lease')
+        self.lease_seconds=lease_seconds
         self.ledger=ledger
         self.cache=Cache(ledger)
         self.engine=digest([hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
@@ -127,7 +129,7 @@ class Scheduler:
             r["fence"]+=1
             r["attempt"]+=1
             db.execute("UPDATE graph_node SET state='RUNNING',attempt=?,fence=?,lease=? WHERE graph_id=? AND name=?",
-                       (r["attempt"],r["fence"],now+30,gid,r["name"]))
+                       (r["attempt"],r["fence"],now+self.lease_seconds,gid,r["name"]))
             self.event(db,gid,r["name"],"RUNNING",r["fence"],"claimed")
             r["inputs"]={x["name"]:json.loads(x["result"]) for x in rows if x["name"] in json.loads(r["deps"])}
             r["repo"],r["sha"]=repo,g["sha"]
