@@ -66,6 +66,7 @@ jobs:
       - run: python3 -m venv .venv
       - run: .venv/bin/python -m pip install -r requirements-mcp.txt
       - run: .venv/bin/python -m tests.smoke_mcp
+      - run: .venv/bin/python -m tests.protocol_matrix
       - run: python3 -m tests.smoke_live
         env:
           EG_GITHUB_TOKEN: ${{ github.token }}
