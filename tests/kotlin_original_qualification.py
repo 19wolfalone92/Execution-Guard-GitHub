@@ -6,6 +6,7 @@ import hashlib,json,os,subprocess,tempfile,time,zipfile,shutil
 from pathlib import Path
 from eggithub.multilingual import parse
 from eggithub.parse_diagnostics import locate
+from eggithub.kotlin_psi import KotlinPSI
 BASE="app/src/main/java/com/williamsbot/"
 TEST="app/src/test/java/com/williamsbot/"
 MOBILE="mobile/overlay/app/src/"
@@ -77,6 +78,11 @@ def compiler(root,version):
     if compiled.returncode:
         print("JAVA_HELPER_ERROR="+compiled.stderr.decode("utf-8","replace")[:4000].replace(str(dst),"<compiler>"),flush=True)
         raise RuntimeError("Java PSI helper compilation failed")
+    # Compile the production adapter against this exact verified compiler distribution.
+    psi_text=Path("eggithub/psi/EGPsiIndex.java").read_text()
+    if shaded:psi_text=psi_text.replace("import com.intellij.","import org.jetbrains.kotlin.com.intellij.")
+    psi_src=dst/"EGPsiIndex.java";psi_src.write_text(psi_text)
+    run(["javac","-proc:none","-cp",allcp,"-d",classes,psi_src])
     return ("java",allcp,classes,{"version":version,"sha256":h,"digest_source":"pinned release asset metadata" if version in PIN else "official release checksum asset","shaded":shaded,"original_helper_exit":probe.returncode,"original_helper_diagnostic":diagnostic,"helper":"Java PSI"})
 def main():
     out=[];toolchains={};started=time.perf_counter()
@@ -85,6 +91,8 @@ def main():
         for repo,(commit,version,files) in CASES.items():
             if version not in toolchains:toolchains[version]=compiler(root,version)
             kotlin,cp,helper,info=toolchains[version]
+            home=root/version/"kotlinc"
+            adapter=KotlinPSI(home,version,digest(home/"lib/kotlin-compiler.jar"),helper)
             mirror=root/repo;mirror.mkdir();srcdir=mirror/"sources";srcdir.mkdir()
             env={"PATH":os.environ["PATH"],"HOME":t,"GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":"/dev/null","GIT_TERMINAL_PROMPT":"0","GIT_ASKPASS":"/bin/false","GIT_LFS_SKIP_SMUDGE":"1"}
             def git(*args):return run(["git","-C",mirror,"-c","core.hooksPath=/dev/null",*args],env=env)
@@ -107,6 +115,14 @@ def main():
                         _,name,a,b=l.split("\t");a,b=int(a),int(b)
                         assert 1<=a<=b<=raw.count(b"\n")+1
                         ranges.append((name,a,b))
+                integrated=adapter.parse("19wolfalone92/"+repo,commit,path,blob,raw)
+                assert integrated["parser_status"]=="PSI_PRIMARY_OK" and integrated["semantic_status"]=="SEMANTIC_BINDING_UNRESOLVED"
+                assert len({s["symbol_id"] for s in integrated["symbols"]})==len(integrated["symbols"])
+                assert all(0<=s["start_byte"]<s["end_byte"]<=len(raw) for s in integrated["symbols"])
+                # Match legacy named classes/functions on the same line range, not simply counts.
+                actual={(s["name"],s["start"],s["end"]) for s in integrated["symbols"]}
+                missing=set(ranges)-actual
+                assert not missing, (repo,path,len(missing))
                 big=size>128*1024
                 observed=None;locations=[]
                 if not big:
@@ -119,7 +135,9 @@ def main():
                 out.append({"repo":repo,"commit":commit,"path":path,"blob":blob,"bytes":size,"compiler":version,"toolchain":info,
                     "category":"large" if big else "original_error","tree_sitter_error":observed,"tree_sitter_locations":locations,
                     "psi_errors":errors,"psi_error_locations":[l.split("\t")[1:] for l in lines if l.startswith("ERROR\t")],
-                    "psi_definition_count":defs,"bounded_ranges_verified":len(ranges),"selected_ranges":matches,"classification":classification,
+                    "psi_definition_count":defs,"bounded_ranges_verified":len(ranges),"selected_ranges":matches,
+                    "integrated_symbol_count":len(integrated["symbols"]),"integrated_parser":adapter.fingerprint,
+                    "integrated_legacy_ranges_missing":len(missing),"integrated_semantic_status":integrated["semantic_status"],"classification":classification,
                     "wall_seconds":time.perf_counter()-begin,"scope":"compiler PSI syntax only; no symbol binding, no change to original index parser identity"})
         assert len(out)==17
     Path("evidence/kotlin-original-qualification.json").write_text(json.dumps({"files":out,"wall_seconds":time.perf_counter()-started},indent=2)+"\n")

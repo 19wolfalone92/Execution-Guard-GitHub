@@ -70,11 +70,20 @@ def check_head(api,r):
 def snippet(api,r,d):
     path=d["path"]
     if not path_ok(path):raise GuardError("unsafe indexed path")
-    data=api.call("GET",api.base(r["repo"])+"/contents/"+quote(path,safe="/")+"?ref="+r["commit"])
-    if data.get("type")!="file" or data.get("sha")!=d["blob"] or data.get("encoding")!="base64" or type(data.get("size")) is not int or not 0<=data["size"]<=MAX_FILE:
+    psi=d.get("provenance")=="official Kotlin PSI syntax" and str(d.get("parser_fingerprint", "")).startswith("kotlin-psi-1:")
+    source_limit=2*1024*1024 if psi else MAX_FILE
+    # For verified PSI ranges use the immutable Git blob endpoint, including files
+    # above the Contents API inline-data limit. The enclosing catalog is trusted;
+    # actual bytes are still checked against the indexed Git blob below.
+    if psi:
+        require_sha(d["blob"])
+        data=api.call("GET",api.base(r["repo"])+"/git/blobs/"+d["blob"])
+    else:
+        data=api.call("GET",api.base(r["repo"])+"/contents/"+quote(path,safe="/")+"?ref="+r["commit"])
+    if (not psi and data.get("type")!="file") or data.get("sha")!=d["blob"] or data.get("encoding")!="base64" or type(data.get("size")) is not int or not 0<=data["size"]<=source_limit:
         raise GuardError("source identity or budget")
     encoded=data.get("content")
-    if not isinstance(encoded,str) or len(encoded)>2*MAX_FILE:raise GuardError("source encoding budget")
+    if not isinstance(encoded,str) or len(encoded)>2*source_limit:raise GuardError("source encoding budget")
     try:raw=base64.b64decode("".join(encoded.split()),validate=True)
     except (ValueError,TypeError):raise GuardError("source encoding") from None
     if len(raw)!=data["size"] or hashlib.sha1(("blob "+str(len(raw))+"\0").encode()+raw).hexdigest()!=d["blob"]:raise GuardError("source blob mismatch")
