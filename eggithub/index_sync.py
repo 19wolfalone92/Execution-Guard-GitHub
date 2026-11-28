@@ -66,6 +66,7 @@ class Synchronizer:
             old=db.execute("SELECT * FROM index_sync WHERE repo=? AND branch=?",key).fetchone()
             if old:
                 if old["revision"]!=expected_revision or old["rid"]!=rid:raise GuardError("sync configuration CAS or identity mismatch")
+                if old["lease"]>now:raise GuardError("prior worker lease remains active")
                 db.execute("""UPDATE index_sync SET expires=?,enabled=1,revision=revision+1,fence=fence+1,
                  lease=0,due=?,attempts=0,state='QUEUED',error=NULL WHERE repo=? AND branch=?""",(expires,now,*key))
             elif expected_revision==0:
@@ -76,7 +77,7 @@ class Synchronizer:
         key=self.key(repo,branch)
         with self.ledger.tx() as db:
             cur=db.execute("""UPDATE index_sync SET enabled=0,revision=revision+1,fence=fence+1,
-               state='REVOKED',lease=0 WHERE repo=? AND branch=? AND revision=?""",(*key,expected_revision))
+               state='REVOKED' WHERE repo=? AND branch=? AND revision=?""",(*key,expected_revision))
             if cur.rowcount!=1:raise GuardError("sync revocation CAS failed")
         return self.status(*key)
     def status(self,repo,branch):
