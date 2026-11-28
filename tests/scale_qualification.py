@@ -23,12 +23,17 @@ def scale(n):
         warm=SegmentedIndex(Ledger(db)).build(REPO,root,a);assert warm["parsed"]==0 and warm["reused"]==n and warm["root_digest"]==cold["root_digest"]
         (root/"p00001.py").write_text("def f00001(): return 999\n")
         b=commit(root)
-        partial=ix.build(REPO,root,b,max_segments=1);assert partial["state"]=="BUILDING"
+        # Kill a separate process after its first committed segment, before publication.
+        marker=Path(tmp)/"partial.json"
+        child=subprocess.run([sys.executable,"-m","tests.scale_qualification","crash",str(root),str(db),b,str(marker)],timeout=30)
+        assert child.returncode==77,child.returncode
+        partial=json.loads(marker.read_text())
+        assert partial["state"]=="BUILDING" and partial["parsed"]==1
         inc=SegmentedIndex(Ledger(db)).build(REPO,root,b)
         assert inc["parsed"]==0 and inc["reused"]==n and inc["resumed_segments"]==1
         assert ix.search(REPO,b,"f00001")["total"]==1
         assert ix.extract(REPO,root,b,"p00001.py","f00001")["source"].endswith("999\n")
-        for mode,r in (("cold",cold),("warm",warm),("incremental_resume",inc)):rows.append({"n":n,"mode":mode,**r,"db_bytes":db.stat().st_size})
+        for mode,r in (("cold",cold),("warm",warm),("incremental_before_crash",partial),("incremental_resume",inc)):rows.append({"n":n,"mode":mode,**r,"db_bytes":db.stat().st_size})
     return rows
 def public(name,repo,sha,rid):
     result={"project":name,"repo":repo,"commit":sha,"repository_id":rid}
@@ -85,5 +90,11 @@ def main():
     print("PROJECT_INDEX="+json.dumps(reports,separators=(",",":")))
     assert not any(r["status"]=="FAIL" for r in reports)
 if __name__=="__main__":
-    if len(sys.argv)>1:print(json.dumps(public(sys.argv[2],sys.argv[3],sys.argv[4],int(sys.argv[5]))))
+    if len(sys.argv)>1 and sys.argv[1]=="crash":
+        root,db,head,marker=sys.argv[2:]
+        result=SegmentedIndex(Ledger(db)).build(REPO,root,head,max_segments=1)
+        with open(marker,"w") as f:
+            json.dump(result,f);f.flush();os.fsync(f.fileno())
+        os._exit(77)
+    elif len(sys.argv)>1:print(json.dumps(public(sys.argv[2],sys.argv[3],sys.argv[4],int(sys.argv[5]))))
     else:main()

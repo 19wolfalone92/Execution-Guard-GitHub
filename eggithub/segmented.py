@@ -110,7 +110,10 @@ class SegmentedIndex(CodeIndex):
                     reused+=db.execute("SELECT count(*) FROM seg_file WHERE repo=? AND sha=? AND version=? AND part=? AND status='PARSED'",(*key,part)).fetchone()[0]
                     manifest.update(bytes.fromhex(prior));total+=len(batch);continue
                 if max_segments is not None and processed>=max_segments:
-                    return {"commit":commit,"state":"BUILDING","processed_segments":processed,"resumed_segments":resumed,"files":total}
+                    return {"commit":commit,"state":"BUILDING","processed_segments":processed,"resumed_segments":resumed,"files":total,
+                        "parsed":parsed,"reused":reused,"source_bytes_read":read,"wall_seconds":time.perf_counter()-start,
+                        "cpu_seconds":time.process_time()-cpu,"peak_rss_kib":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                        "parser":self.version,"root_digest":None,"scope":"bounded segmented syntax; not compiler semantic binding"}
                 # Each segment is atomically committed; concurrent builders serialize through Ledger.
                 missing=[];items=[]
                 for path,mode,kind,blob,size in batch:

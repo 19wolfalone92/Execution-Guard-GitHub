@@ -26,6 +26,9 @@ class ProjectSnapshots:
                 if name=="recent_runs":
                     runs=[r for r in data["items"] if r.get("head_sha")==expected_sha and r.get("head_branch")==branch]
                     data={"items":runs,"complete":False,"searched_page":1,"limit":20}
+                if name=="identity":
+                    # Quota is volatile telemetry, not a change to repository identity.
+                    data={k:v for k,v in data.items() if k!="rate_limit"}
                 result["sections"][name]={"status":"PASS","data":data}
             except Exception:
                 result["sections"][name]={"status":"FAIL","reason":"read failed"}

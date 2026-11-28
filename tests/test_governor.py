@@ -4,8 +4,18 @@ from eggithub.governor import Governor
 from eggithub.durable import Ledger
 from eggithub.core import GuardError,GitHub
 from eggithub.project_snapshot import ProjectSnapshots
-from tests.protocol_fixture import Transport,REPO,SHA
-from tests.test_durable import CFG
+# Keep core unit tests independent of the optional MCP SDK.
+REPO="fixture/repo"
+SHA="a"*40
+class Transport:
+    def __call__(self,method,path,body,token):
+        if path=="/graphql":
+            return 200,{"data":{"repository":{"databaseId":1,"nameWithOwner":REPO,"isPrivate":False,"defaultBranchRef":{"name":"main"}},"rateLimit":{"remaining":500}}}
+        if path.endswith("/git/ref/heads/main"):
+            return 200,{"ref":"refs/heads/main","object":{"sha":SHA}}
+        if "/actions/runs?" in path:
+            return 200,{"workflow_runs":[],"total_count":0}
+        raise GuardError("unexpected fixture path")
 V={"api_calls":4,"index_segments":0,"context_bytes":10}
 class GovernorTests(unittest.TestCase):
     def setUp(self):
