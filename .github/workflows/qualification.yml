@@ -105,6 +105,10 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha }}
+      - name: Install pinned TypeScript compiler
+        run: |
+          npm install --prefix "$RUNNER_TEMP/eg-ts" --ignore-scripts --no-audit --no-fund --save-exact typescript@5.9.3
+          echo "$RUNNER_TEMP/eg-ts/node_modules/.bin" >> "$GITHUB_PATH"
       - run: python3 -m tests.fixture_builds
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
