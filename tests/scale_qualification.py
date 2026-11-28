@@ -8,11 +8,11 @@ from eggithub.durable import Ledger
 from tests.test_segmented import make,commit
 REPO="fixture/scalable"
 PROJECTS=[
-("Williams Bot","Williams","1235a02773b178af64aa909880612c77bdea98d2",1403050130),
-("Williams AI","Williams-AI","205685610953b2e6db49bad4f6f5319f39312a73",1430116428),
+("Williams Bot","Williams","72ed032516d48ce01f4d9515aa9d20787eb8dace",1403050130),
+("Williams AI","Williams-AI","35c6bde9b31d5cfde16d34e682031c35b6ba36f8",1430116428),
 ("Wolfie English","English","402b3f925bb875b533e4e2db7977a1f2ed437a57",1427033368),
-("Execution Guard Pro","Execution-Guard","a61f1061b91dbabce2bb3ccf66ba710589b21808",1471469300),
-("Execution Guard Lab","Execution-Guard-Lab","2a40f88c2375102570ff8cc11f1bce5ebecc1972",1473573556),
+("Execution Guard Pro","Execution-Guard","097466cd33842f6dafabc5e3411c84fb6f1e5d52",1471469300),
+("Execution Guard Lab","Execution-Guard-Lab","f2c0178ed7219136f47fa3298296fcd2d326cc5b",1473573556),
 ("Execution Bridge","Execution-Bridge","d2a7e3359750435b189cc1ec8387a79b47270135",1470287377)]
 def scale(n):
     rows=[]
@@ -51,6 +51,23 @@ def public(name,repo,sha,rid):
             warm=SegmentedIndex(Ledger(db),multilingual=True).build("19wolfalone92/"+repo,root,sha)
             assert cold["root_digest"]==warm["root_digest"] and warm["parsed"]==0
             stats=ix.summary("19wolfalone92/"+repo,sha)
+            from eggithub.large_files import classify
+            diagnostics=[];large=[]
+            for path,item in ix.iterate("19wolfalone92/"+repo,sha):
+                if item.get("ast",{}).get("error"):
+                    e=item["ast"]["error"]
+                    diagnostics.append({"path":path,"blob":item["blob"],"language":item["ast"].get("language"),
+                       "observed_error":e,"classification":"UNRESOLVED_SYNTAX_OR_GRAMMAR" if e in {"parse_failed","syntax_error_or_unsupported_grammar"} else "RESOURCE_OR_ENCODING_UNRESOLVED",
+                       "root_cause_verified":False})
+                if item["status"]=="OVERSIZE":
+                    large.append(classify(root,path,item["blob"],item["size"]))
+            # Test actual backup/restore in another directory and reopen identical parser version.
+            from eggithub.state_backup import backup,restore
+            backup_path=Path(tmp)/"index-backup.db";restore_path=Path(tmp)/"new-runtime.db"
+            evidence=backup(ix.ledger,backup_path);restore(backup_path,restore_path,evidence["sha256"])
+            restored=SegmentedIndex(Ledger(restore_path),multilingual=True)
+            assert restored.summary("19wolfalone92/"+repo,sha)==stats
+            result.update(parse_errors=diagnostics,large_files=large,backup_restore={**evidence,"verified":True,"scope":"same runner, separate restored DB; index not published in public artifacts"})
             sample=next(((p,a["ast"]["symbols"][0]["name"]) for p,a in ix.iterate("19wolfalone92/"+repo,sha) if len(a.get("ast",{}).get("symbols",[]))==1),None)
             extraction=None
             if sample:
@@ -65,7 +82,7 @@ def public(name,repo,sha,rid):
 def main():
     # One independent run per size; no speedup extrapolation.
     rows=[]
-    for n in (1001,5000,10000):rows+=scale(n)
+    for n in (20000,):rows+=scale(n)
     out=Path("evidence");out.mkdir(exist_ok=True)
     (out/"scale-experiment.json").write_text(json.dumps(rows,indent=2)+"\n")
     with (out/"scale-experiment.csv").open("w",newline="") as f:
