@@ -8,6 +8,7 @@ from .run_mutations import RunMutations
 from .resources import ResourceMeter
 from .scheduler import Scheduler
 from .code_index import CodeIndex
+from .segmented import SegmentedIndex
 from .context import summarize
 from .batch import batch_read
 from .graphql import repository_identity
@@ -25,7 +26,8 @@ def main():
     durable = DurableDispatch(client, ledger) if ledger else None
     mutations = RunMutations(client,durable.ledger) if durable else None
     scheduler = Scheduler(durable.ledger) if durable else None
-    index = CodeIndex(ledger,multilingual=os.environ.get("EG_INDEX_MULTILINGUAL")=="1") if ledger else None
+    index_type = SegmentedIndex if os.environ.get("EG_INDEX_SEGMENTED")=="1" else CodeIndex
+    index = index_type(ledger,multilingual=os.environ.get("EG_INDEX_MULTILINGUAL")=="1") if ledger else None
     index_repo = os.environ.get("EG_INDEX_REPO","").lower()
     index_root = os.environ.get("EG_INDEX_ROOT")
     if client.allow_mutations and durable is None:
