@@ -7,6 +7,7 @@ from .durable import Ledger, DurableDispatch
 from .run_mutations import RunMutations
 from .resources import ResourceMeter
 from .scheduler import Scheduler
+from .code_index import CodeIndex
 from .context import summarize
 from .batch import batch_read
 from .graphql import repository_identity
@@ -24,6 +25,9 @@ def main():
     durable = DurableDispatch(client, ledger) if ledger else None
     mutations = RunMutations(client,durable.ledger) if durable else None
     scheduler = Scheduler(durable.ledger) if durable else None
+    index = CodeIndex(ledger) if ledger else None
+    index_repo = os.environ.get("EG_INDEX_REPO","").lower()
+    index_root = os.environ.get("EG_INDEX_ROOT")
     if client.allow_mutations and durable is None:
         raise GuardError("write mode requires EG_GITHUB_DB")
     read_only = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True)
@@ -177,6 +181,31 @@ def main():
         client.base(repo)
         if ledger is None: raise GuardError("persistent accounting disabled")
         return meter.persistent_snapshot(repo)
+
+    def code_scope(repo):
+        namespace=local(repo)
+        if index is None or not index_root or namespace!=index_repo:
+            raise GuardError("local Git index not enabled for repository")
+        return namespace
+
+    @server.tool(annotations=write)
+    def index_commit(repo: str, expected_sha: str) -> dict:
+        return index.build(code_scope(repo),index_root,expected_sha) if index is not None else {"status":"BLOCKED","reason":"index disabled"}
+
+    @server.tool(annotations=read_only)
+    def search_symbols(repo: str, expected_sha: str, name: str, offset: int=0, limit: int=20) -> dict:
+        namespace=code_scope(repo)
+        return index.search(namespace,expected_sha,name,offset,limit)
+
+    @server.tool(annotations=read_only)
+    def extract_symbol(repo: str, expected_sha: str, path: str, name: str) -> dict:
+        namespace=code_scope(repo)
+        return index.extract(namespace,index_root,expected_sha,path,name)
+
+    @server.tool(annotations=read_only)
+    def analyze_impact(repo: str, base_sha: str, target_sha: str) -> dict:
+        namespace=code_scope(repo)
+        return index.impact(namespace,base_sha,target_sha)
 
     server.run(transport="stdio")
 

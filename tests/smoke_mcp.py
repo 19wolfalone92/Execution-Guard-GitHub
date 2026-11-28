@@ -3,6 +3,7 @@ import asyncio
 import json
 import sys
 import tempfile
+import subprocess
 from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -15,14 +16,14 @@ async def main():
 async def protocol(root,tmp):
     params = StdioServerParameters(
         command=sys.executable, args=["-m", "eggithub.mcp_server"], cwd=str(root),
-        env={"EG_GITHUB_TOKEN":"test-only", "EG_GITHUB_CONFIG":str(root / "config.example.json"),"EG_GITHUB_DB":str(Path(tmp)/"state.db")})
+        env={"EG_GITHUB_TOKEN":"test-only", "EG_GITHUB_CONFIG":str(root / "config.example.json"),"EG_GITHUB_DB":str(Path(tmp)/"state.db"),"EG_INDEX_REPO":"19wolfalone92/Execution-Guard-GitHub","EG_INDEX_ROOT":str(root)})
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
             tools = {t.name for t in (await session.list_tools()).tools}
             assert tools == {"list_runs","get_run","list_jobs","list_artifacts","get_rate_limit",
                              "dispatch_workflow","cancel_run","rerun_failed_jobs","get_task","reconcile_task","task_history",
-                             "list_workflows","list_runners","list_caches","plan_dag","build_fingerprint","diagnose_log","reconcile_mutation","get_mutation","get_resource_usage","create_graph","execute_graph","get_graph","cancel_graph","get_cache_stats","summarize_log","batch_read_runs","get_repository_identity","summarize_job_log","get_persistent_usage"}, tools
+                             "list_workflows","list_runners","list_caches","plan_dag","build_fingerprint","diagnose_log","reconcile_mutation","get_mutation","get_resource_usage","create_graph","execute_graph","get_graph","cancel_graph","get_cache_stats","summarize_log","batch_read_runs","get_repository_identity","summarize_job_log","get_persistent_usage","index_commit","search_symbols","extract_symbol","analyze_impact"}, tools
             denied = await session.call_tool("list_runs", {"repo":"unauthorized/repository"})
             assert denied.isError, denied
             readonly = await session.call_tool("dispatch_workflow", {
@@ -57,7 +58,18 @@ async def protocol(root,tmp):
             denied_batch=await session.call_tool("batch_read_runs",{"repo":"other/project","items":[{"kind":"run","run_id":1}]})
             assert denied_batch.isError
             assert (await call("get_persistent_usage",{"repo":repo}))["calls"]==0
-            print("MCP_DISCOVERY=30; local new tools success=7; batch isolation denial=1; original negatives=2; resource call=1")
+            head=subprocess.check_output(["git","rev-parse","HEAD"],cwd=root,text=True).strip()
+            indexed=await call("index_commit",{"repo":repo,"expected_sha":head})
+            assert indexed["parsed"]>0
+            found=await call("search_symbols",{"repo":repo,"expected_sha":head,"name":"CodeIndex.build"})
+            assert found["total"]==1
+            snippet=await call("extract_symbol",{"repo":repo,"expected_sha":head,"path":"eggithub/code_index.py","name":"CodeIndex.build"})
+            assert "def build(" in snippet["source"]
+            impact=await call("analyze_impact",{"repo":repo,"base_sha":head,"target_sha":head})
+            assert impact["changed"]==[] and impact["required_mode"]=="FULL"
+            bad=await session.call_tool("search_symbols",{"repo":"other/project","expected_sha":head,"name":"build"})
+            assert bad.isError
+            print("MCP_DISCOVERY=34; code index positive=4; code isolation negative=1; local new tools success=7; batch isolation denial=1; original negatives=2; resource call=1")
 
 if __name__ == "__main__":
-    asyncio.run(asyncio.wait_for(main(), timeout=30))
+    asyncio.run(asyncio.wait_for(main(), timeout=90))
