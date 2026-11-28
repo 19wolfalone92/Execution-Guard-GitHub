@@ -101,16 +101,16 @@ class Synchronizer:
             db.execute("""UPDATE index_sync SET fence=fence+1,lease=?,state='RUNNING',attempts=attempts+1
                  WHERE repo=? AND branch=?""",(now+600,*key))
             return dict(db.execute("SELECT * FROM index_sync WHERE repo=? AND branch=?",key).fetchone())
-    def finish(self,row,head=None,tree=None,digest=None,error=None,blocked=False):
+    def finish(self,row,head=None,tree=None,digest=None,error=None,blocked=False,deferred=False):
         now=self.clock();key=(row["repo"],row["branch"])
         with self.ledger.tx() as db:
             current=db.execute("SELECT * FROM index_sync WHERE repo=? AND branch=?",key).fetchone()
             if current["fence"]!=row["fence"] or not current["enabled"] or current["expires"]<=now or current["lease"]<=now:
                 raise GuardError("stale or revoked synchronization worker")
             if error is not None:
-                state="BLOCKED" if blocked or row["attempts"]>=3 else "RETRY"
-                db.execute("UPDATE index_sync SET state=?,lease=0,due=?,error=? WHERE repo=? AND branch=?",
-                  (state,now+min(3600,300*2**(row["attempts"]-1)),error,*key))
+                state="DEFERRED" if deferred else "BLOCKED" if blocked or row["attempts"]>=3 else "RETRY"
+                db.execute("UPDATE index_sync SET state=?,lease=0,due=?,error=?,attempts=? WHERE repo=? AND branch=?",
+                  (state,now+min(3600,300*2**(row["attempts"]-1)),error,max(0,row["attempts"]-1) if deferred else row["attempts"],*key))
             else:
                 require_sha(head);require_sha(tree)
                 snapshot=db.execute("SELECT state,root_digest FROM seg_snap WHERE repo=? AND sha=? AND version=?",
@@ -124,34 +124,42 @@ class Synchronizer:
         row=self.claim(repo,branch)
         if row is None:return self.status(repo,branch)
         repo=row["repo"];branch=row["branch"];rid=row["rid"]
-        # Reserve before touching network. Crash charges the full bounded allowance.
+        task="sync-"+str(row["fence"])+"-"+hashlib.sha256(branch.encode()).hexdigest()[:16]
+        def reservation(suffix,operation,calls,segments):
+            return self.governor.reserve(repo,task+suffix,operation,
+                {"api_calls":calls,"index_segments":segments,"context_bytes":65536},ttl=900)
+        def settle(token,calls,segments,context=0):
+            self.governor.settle(repo,token,{"api_calls":calls,"index_segments":segments,"context_bytes":context})
         try:
-            token=self.governor.reserve(repo,"sync-"+str(row["fence"])+"-"+hashlib.sha256(branch.encode()).hexdigest()[:16],
-                    "index",{"api_calls":4,"index_segments":313,"context_bytes":65536},ttl=900)
+            token=reservation("-head","api",2,0)
         except GuardError:
-            return self.finish(row,error="resource admission denied")
-        result=None
+            return self.finish(row,error="resource admission denied",deferred=True)
         try:
             head=self.source.head(repo,rid,branch)
-            if head==row["head"] and row["parser"]==self.index.version:
+            settle(token,2,0)
+        except Exception:
+            return self.finish(row,error="head lookup failed")
+        unchanged=head==row["head"] and row["parser"]==self.index.version
+        try:
+            token=reservation("-check","api" if unchanged else "index",2,0 if unchanged else 313)
+        except GuardError:
+            return self.finish(row,error="resource admission denied",deferred=True)
+        try:
+            if unchanged:
                 if self.source.head(repo,rid,branch)!=head:raise GuardError("branch moved during check")
+                settle(token,2,0,65536)
                 out=self.finish(row,head,row["tree"],row["digest"])
-                self.governor.settle(repo,token,{"api_calls":4,"index_segments":0,"context_bytes":len(json.dumps(out).encode())})
                 return {**out,"work":"UNCHANGED","parsed":0,"source_bytes_read":0}
             root=self.source.materialize(repo,rid,branch,head)
             tree=require_sha(git(root,"rev-parse",head+"^{tree}").decode().strip())
             result=self.index.build(repo,root,head)
             if result["state"]!="READY":raise GuardError("index incomplete")
-            # Verify all segments and counts before switching branch pointer.
             summary=self.index.summary(repo,head)
             if summary["files"]!=result["files"]:raise GuardError("index count mismatch")
             if self.source.head(repo,rid,branch)!=head:raise GuardError("branch moved before publication")
+            settle(token,2,result["processed_segments"]+result["resumed_segments"],65536)
             out=self.finish(row,head,tree,result["root_digest"])
-            self.governor.settle(repo,token,{"api_calls":4,
-                "index_segments":result["processed_segments"]+result["resumed_segments"],"context_bytes":len(json.dumps(out).encode())})
             return {**out,"work":"INDEXED","index":result,"summary":summary,
                     "ancestry":"unverified; shallow mirror; immutable snapshot switch, not merge"}
         except Exception:
-            # No exception body is stored (may contain untrusted source or credentials).
-            # A failed operation retains its reservation until expiry, conservatively charging full cost.
             return self.finish(row,error="synchronization failed or source moved")

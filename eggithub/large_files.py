@@ -1,6 +1,6 @@
 """Bounded streaming classification of oversized Git text blobs.
 No raw content returned, no archive expansion, no binary model parsing."""
-import codecs,hashlib,subprocess,time
+import codecs,hashlib,subprocess,time,os,selectors
 from pathlib import PurePosixPath
 from .core import GuardError,require_sha
 TEXT={".py",".kt",".kts",".java",".js",".mjs",".cjs",".ts",".tsx",".xml",".json",".yaml",".yml",".sql",".gradle",".md",".txt",".csv",".jsonl"}
@@ -21,17 +21,21 @@ def classify(root,path,blob,size):
         p=subprocess.Popen(["git","-C",str(root),"cat-file","blob",blob],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
         try:
             # File size is bounded by verified tree metadata; stream at most size+1 bytes.
-            while True:
-                data=p.stdout.read(65536)
-                if not data:break
-                n+=len(data)
-                if n>size or time.monotonic()-started>30:raise GuardError("large blob budget exceeded")
-                h.update(data);lines+=data.count(b"\n")
-                if valid:
-                    try:
-                        decoder.decode(data)
-                        if b"\0" in data:valid=False
-                    except UnicodeError:valid=False
+            with selectors.DefaultSelector() as selector:
+                selector.register(p.stdout,selectors.EVENT_READ)
+                while True:
+                    remaining=30-(time.monotonic()-started)
+                    if remaining<=0 or not selector.select(remaining):raise GuardError("large blob deadline")
+                    data=os.read(p.stdout.fileno(),65536)
+                    if not data:break
+                    n+=len(data)
+                    if n>size or time.monotonic()-started>30:raise GuardError("large blob budget exceeded")
+                    h.update(data);lines+=data.count(b"\n")
+                    if valid:
+                        try:
+                            decoder.decode(data)
+                            if b"\0" in data:valid=False
+                        except UnicodeError:valid=False
             if valid:
                 try:decoder.decode(b"",final=True)
                 except UnicodeError:valid=False
