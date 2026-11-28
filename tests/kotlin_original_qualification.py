@@ -63,10 +63,21 @@ def compiler(root,version):
     source=Path("tests/EGKotlinProbe.kt").read_text()
     if shaded:source=source.replace("import com.intellij.","import org.jetbrains.kotlin.com.intellij.")
     src.write_text(source)
-    helper=dst/"probe.jar"
-    # Compile ONLY trusted helper, not the downloaded project files.
-    run([bin/"kotlinc","-J-Xmx512m","-cp",cp,src,"-d",helper],timeout=90)
-    return (bin/"kotlin",cp,helper,{"version":version,"sha256":h,"digest_source":"pinned release asset metadata" if version in PIN else "official release checksum asset","shaded":shaded})
+    probe=subprocess.run([str(bin/"kotlinc"),"-J-Xmx512m","-cp",str(cp),str(src),"-d",str(dst/"probe.jar")],capture_output=True,timeout=90)
+    diagnostic=probe.stderr.decode("utf-8","replace")[:4000].replace(str(dst),"<compiler>")
+    print("KOTLIN_HELPER_ORIGINAL="+json.dumps({"version":version,"exit":probe.returncode,"stderr":diagnostic}),flush=True)
+    # Java uses the same official PSI APIs, avoids Kotlin compile-time restrictions.
+    java_src=dst/"EGKotlinProbe.java"
+    java_text=Path("tests/EGKotlinProbe.java").read_text()
+    if shaded:java_text=java_text.replace("import com.intellij.","import org.jetbrains.kotlin.com.intellij.")
+    java_src.write_text(java_text)
+    classes=dst/"classes";classes.mkdir()
+    allcp=str(home/"lib")+"/*"
+    compiled=subprocess.run(["javac","-proc:none","-cp",allcp,"-d",str(classes),str(java_src)],capture_output=True,timeout=90)
+    if compiled.returncode:
+        print("JAVA_HELPER_ERROR="+compiled.stderr.decode("utf-8","replace")[:4000].replace(str(dst),"<compiler>"),flush=True)
+        raise RuntimeError("Java PSI helper compilation failed")
+    return ("java",allcp,classes,{"version":version,"sha256":h,"digest_source":"pinned release asset metadata" if version in PIN else "official release checksum asset","shaded":shaded,"original_helper_exit":probe.returncode,"original_helper_diagnostic":diagnostic,"helper":"Java PSI"})
 def main():
     out=[];toolchains={};started=time.perf_counter()
     with tempfile.TemporaryDirectory() as t:
@@ -88,7 +99,7 @@ def main():
                 raw.decode("utf-8","strict")
                 target=srcdir/(str(i)+"-"+Path(path).name);target.write_bytes(raw)
                 begin=time.perf_counter()
-                result=run([kotlin,"-J-Xmx512m","-cp",str(cp)+os.pathsep+str(helper),"EGKotlinProbeKt",target],timeout=90).decode()
+                result=run([kotlin,"-Xmx512m","-cp",str(cp)+os.pathsep+str(helper),"EGKotlinProbe",target],timeout=90).decode()
                 lines=result.splitlines();header=next(x.split("\t") for x in lines if x.startswith("FILE\t"))
                 errors=int(header[2]);defs=int(header[3]);ranges=[]
                 for l in lines:

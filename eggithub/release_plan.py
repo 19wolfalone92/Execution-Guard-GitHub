@@ -39,7 +39,7 @@ def prepare(repo,rid,branch,commit,version,run,jobs,artifact,artifact_path,sourc
     if tag_available is not True:raise GuardError("tag not verified available")
     if (run.get("head_sha")!=commit or run.get("head_branch")!=branch or str(run.get("head_repository","")).lower()!=repo.lower()
        or run.get("status")!="completed" or run.get("conclusion")!="success" or type(run.get("id")) is not int or type(run.get("run_attempt")) is not int):raise GuardError("run provenance")
-    if not isinstance(jobs,list) or not 1<=len(jobs)<=50 or any(j.get("status")!="completed" or j.get("conclusion")!="success" or type(j.get("id")) is not int for j in jobs) or len({j["id"] for j in jobs})!=len(jobs):raise GuardError("job qualification")
+    if not isinstance(jobs,list) or not 1<=len(jobs)<=50 or any(j.get("status")!="completed" or j.get("conclusion")!="success" or type(j.get("id")) is not int or j.get("run_id")!=run["id"] for j in jobs) or len({j["id"] for j in jobs})!=len(jobs):raise GuardError("job qualification")
     if artifact.get("expired") is not False or artifact.get("workflow_run",{}).get("id")!=run["id"] or artifact.get("workflow_run",{}).get("repository_id")!=rid or artifact.get("workflow_run",{}).get("head_sha")!=commit or type(artifact.get("id")) is not int:raise GuardError("artifact provenance")
     outer=inspect_archive(artifact_path,artifact.get("digest","").removeprefix("sha256:"))
     source=inspect_archive(source_zip,source_digest)
