@@ -6,9 +6,9 @@ from eggithub.durable import Ledger
 from eggithub.core import GuardError
 REPO="fixture/multilingual"
 FILES={
- "A.kt":"package demo\nclass Worker {\n    fun run(): Int { return 1 }\n}\n",
- "B.java":"package demo;\nimport java.util.List;\npublic class Store { public int read() { return 1; } }\n",
- "C.ts":"export interface Port { read(): number; }\nexport class Client { read(): number { return 1; } }\n",
+ "A.kt":"package demo\nimport other.Store\nclass Worker {\n    fun run(): Int { return 1 }\n}\n",
+ "B.java":"package other;\nimport java.util.List;\npublic class Store { public int read() { return 1; } }\n",
+ "C.ts":"import { add } from './D.js';\nexport interface Port { read(): number; }\nexport class Client { read(): number { return 1; } }\n",
  "D.js":"export function add(x,y) { return x+y; }\n",
  "E.py":"def test():\n    return 1\n",
  "AndroidManifest.xml":"<manifest xmlns:android='http://schemas.android.com/apk/res/android' package='demo'><uses-permission android:name='android.permission.INTERNET'/><application><service android:name='.Worker' android:exported='false'/></application></manifest>",
@@ -44,7 +44,13 @@ def run():
             b=commit(root)
             inc=ix.build(REPO,root,b);assert inc["parsed"]==1 and inc["reused"]==len(FILES)-1
             assert ix.impact(REPO,a,b)["required_mode"]=="FULL"
-            assert ix.impact(REPO,a,b)["changed"]==["B.java"]
+            impact=ix.impact(REPO,a,b)
+            assert impact["changed"]==["B.java"] and "A.kt" in impact["affected"],impact
+            assert "AndroidManifest.xml" in impact["affected"],impact
+            from eggithub.multilingual import candidate_edges
+            edges=candidate_edges(snap)
+            assert ("D.js","C.ts","relative_import_candidate") in edges,edges
+            assert ("A.kt","AndroidManifest.xml","manifest_component_candidate") in edges,edges
             for mode,data in (("cold",cold),("warm",warm),("incremental",inc)):
                 rows.append({"repeat":i+1,"mode":mode,**data,"db_bytes":db.stat().st_size})
             try:ix.load("other/project",a);raise AssertionError("isolation failure")
@@ -53,7 +59,7 @@ def run():
             assert parse("AndroidManifest.xml",b"<!DOCTYPE x [<!ENTITY z 'x'>]><x/>")["error"]=="parse_failed"
             assert parse("broken.java",b"class {")["error"] is not None
     data={"scope":"five languages syntax only; Android manifest metadata; no compiler binding, no production project qualification","samples":rows,
-          "files":len(FILES),"languages":["python","kotlin","java","typescript","javascript"],"symbols_verified":len(EXPECTED),"full_fallback":"PASS"}
+          "files":len(FILES),"languages":["python","kotlin","java","typescript","javascript"],"symbols_verified":len(EXPECTED),"full_fallback":"PASS","candidate_dependency_edges":"PASS Java→Kotlin→manifest, JS→TS"}
     out=Path("evidence");out.mkdir(exist_ok=True)
     (out/"multilingual-experiment.json").write_text(json.dumps(data,indent=2)+"\n")
     with (out/"multilingual-experiment.csv").open("w",newline="") as f:

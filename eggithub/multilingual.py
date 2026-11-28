@@ -93,3 +93,64 @@ def parse(path,raw):
     result["imports"]=sorted(set(result["imports"]))
     result["nodes"]=visited
     return result
+
+def candidate_edges(snapshot):
+    """Candidate file relationships derived from parsed import/manifest nodes; no binding claim."""
+    import posixpath
+    packages={}
+    qualified={}
+    file_package={}
+    for path,item in snapshot.items():
+        data=item.get("ast",{})
+        if data.get("language") not in {"kotlin","java"}:continue
+        for statement in data.get("imports",[]):
+            match=re.fullmatch(r"package\s+([\w$.]+)\s*;?",statement)
+            if not match:continue
+            pkg=match.group(1)
+            file_package[path]=pkg
+            packages.setdefault(pkg,set()).add(path)
+            for sym in data.get("symbols",[]):
+                if "." not in sym["name"]:
+                    qualified.setdefault(pkg+"."+sym["name"],set()).add(path)
+    edges=set()
+    def link(source,dependent,kind):
+        if source!=dependent:edges.add((source,dependent,kind))
+        if len(edges)>32768:raise GuardError("dependency edge budget exceeded")
+    for path,item in snapshot.items():
+        data=item.get("ast",{})
+        lang=data.get("language")
+        if lang in {"java","kotlin","kotlin-dsl"}:
+            for src in packages.get(file_package.get(path),()):
+                link(src,path,"same_package_candidate")
+            for statement in data.get("imports",[]):
+                match=re.fullmatch(r"import\s+(?:static\s+)?([\w$.]+(?:\*)?)(?:\s+as\s+\w+)?\s*;?",statement)
+                if not match:continue
+                spec=match.group(1)
+                if spec.endswith(".*"):
+                    for src in packages.get(spec[:-2],()):link(src,path,"wildcard_import_candidate")
+                else:
+                    for q,paths in qualified.items():
+                        if spec==q or spec.startswith(q+"."):
+                            for src in paths:link(src,path,"qualified_import_candidate")
+        if lang in {"javascript","typescript","tsx"}:
+            for statement in data.get("imports",[]):
+                match=re.search(r"""(?:\bfrom\s+|\bimport\s*)['"](\.{1,2}/[^'"\\]+)['"]""",statement)
+                if not match:continue
+                target=posixpath.normpath(posixpath.join(posixpath.dirname(path),match.group(1)))
+                if target==".." or target.startswith("../"):continue
+                options={target}
+                for ext in (".ts",".tsx",".js",".mjs",".cjs"):
+                    options.update((target+ext,target+"/index"+ext))
+                if target.endswith(".js"):options.add(target[:-3]+".ts")
+                for src in options.intersection(snapshot):link(src,path,"relative_import_candidate")
+        android=data.get("android")
+        if isinstance(android,dict) and android.get("package"):
+            pkg=android["package"]
+            for component in android["components"]:
+                name=component.get("name")
+                if not name:continue
+                fq=pkg+name if name.startswith(".") else pkg+"."+name if "." not in name else name
+                for src in qualified.get(fq,()):
+                    link(src,path,"manifest_component_candidate")
+                    link(path,src,"manifest_configuration_candidate")
+    return sorted(edges)

@@ -70,6 +70,7 @@ jobs:
       - run: .venv/bin/python -m tests.remote_http
       - run: .venv/bin/python -m pip install -r requirements-index.txt
       - run: .venv/bin/python -m tests.multilingual_qualification
+      - run: .venv/bin/python -m tests.public_index_qualification
       - run: python3 -m tests.smoke_live
         env:
           EG_GITHUB_TOKEN: ${{ github.token }}

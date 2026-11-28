@@ -165,6 +165,12 @@ class CodeIndex:
                 for imp in x.get("ast",{}).get("imports",[]):
                     for m,source in mods.items():
                         if imp==m or imp.startswith(m+"."):reverse.setdefault(source,set()).add(p)
+        candidates=set()
+        if self.multi:
+            for snapshot in (old,new):
+                for src,dependent,kind in self.multi.candidate_edges(snapshot):
+                    reverse.setdefault(src,set()).add(dependent)
+                    candidates.add((src,dependent,kind))
         affected=set(changed)
         pending=list(changed)
         while pending:
@@ -180,4 +186,4 @@ class CodeIndex:
         # No production project has an approved coverage policy yet. Always full for release.
         return {"base":base,"target":target,"changed":changed,"affected":sorted(affected),"candidate_tests":targeted,
                 "required_mode":"FULL","reasons":reasons+["production qualification requires full regression; static graph is incomplete"],
-                "confidence":"heuristic","all_test_modules":tests}
+                "confidence":"heuristic","all_test_modules":tests,"candidate_edge_count":len(candidates)}
