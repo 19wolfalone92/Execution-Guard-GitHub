@@ -13,6 +13,8 @@ class Source:
     def head(self,repo,rid,branch):
         if repo!=REPO or rid!=1 or branch not in {"main","feature"}:raise GuardError("source denied")
         return self.current
+    def ancestor(self,repo,base,target):
+        return subprocess.run(["git","-C",str(self.root),"merge-base","--is-ancestor",base,target],capture_output=True,check=False).returncode==0
     def materialize(self,repo,rid,branch,sha):
         self.fetches+=1
         if self.on_fetch:self.on_fetch()
@@ -75,3 +77,10 @@ class SyncTests(unittest.TestCase):
         self.assertFalse(self.sync.status(REPO,"feature")["authorization_active"])
         self.assertIsNone(self.sync.tick(REPO,"feature")["head"])
         with self.assertRaises(GuardError):self.sync.status("other/repo","main")
+
+    def test_non_fast_forward_does_not_replace_pointer(self):
+        first=self.sync.tick(REPO,'main')
+        (self.git/'new.py').write_text('pass\n');self.src.current=commit(self.git);self.now+=301
+        new=self.sync.tick(REPO,'main');self.assertEqual(new['ancestry'],'FAST_FORWARD_VERIFIED')
+        self.src.current=self.a;self.now+=301
+        r=self.sync.tick(REPO,'main');self.assertEqual(r['state'],'BLOCKED');self.assertEqual(r['head'],new['head']);self.assertIn('non-fast-forward',r['error'])

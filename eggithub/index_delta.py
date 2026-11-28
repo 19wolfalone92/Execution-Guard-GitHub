@@ -58,20 +58,50 @@ def export_delta(root,repo,base,target,multilingual=False):
         "target_tree":git(root,"rev-parse",target+"^{tree}").decode().strip(),
         "parser":version,"target_entries":after,"changed_records":records,"source_bytes_read":read,
         "deleted":sorted(set(before)-{r[0] for r in after}),"scope":"trusted parser output; AST metadata not independent attestation"}
-def apply_delta(base_db,record,delta_path,expected_delta_sha,expected_commit,expected_tree,destination):
+def git_tree_digest(entries):
+    """Reconstruct Git tree SHA-1 from authenticated leaf metadata, no Git checkout."""
+    root={}
+    for path,mode,kind,blob,size in entries:
+        require_sha(blob)
+        if not path_ok(path) or mode not in {'100644','100755','120000','160000'} or kind!=('commit' if mode=='160000' else 'blob'):
+            raise GuardError('invalid Git tree leaf')
+        parts=path.split('/');node=root
+        for name in parts[:-1]:
+            child=node.setdefault(name,{})
+            if not isinstance(child,dict):raise GuardError('Git path collision')
+            node=child
+        if parts[-1] in node:raise GuardError('Git path collision')
+        node[parts[-1]]=(mode,blob)
+    def walk(node,depth=0):
+        if depth>64:raise GuardError('Git tree depth budget')
+        data=bytearray()
+        for name,v in sorted(node.items(),key=lambda x:x[0].encode()+(b'/' if isinstance(x[1],dict) else b'')):
+            mode,blob=('40000',walk(v,depth+1)) if isinstance(v,dict) else v
+            data.extend(mode.encode()+b' '+name.encode()+b'\0'+bytes.fromhex(blob))
+        return hashlib.sha1(f'tree {len(data)}\0'.encode()+data).hexdigest()
+    return walk(root)
+
+def apply_delta(base_db,record,delta_path,expected_delta_sha,expected_commit,expected_tree,destination,psi_parser=None):
     """Apply to new file only. Operator must independently authenticate CI and Git tree.
     No unverified data is published to the current catalog."""
     require_sha(expected_commit);require_sha(expected_tree);hex64(expected_delta_sha)
     with open(delta_path,"rb") as f:raw=f.read(MAX_DELTA+1)
     if len(raw)>MAX_DELTA or sha(raw)!=expected_delta_sha:raise GuardError("delta digest or size")
     d=json.loads(raw)
-    if d.get("schema")!=1 or d.get("repo")!=record["repo"] or d.get("base")!=record["commit"] or d.get("base_tree")!=record["git_tree"] or d.get("target")!=expected_commit or d.get("target_tree")!=expected_tree or d.get("parser")!=record["parser"]:raise GuardError("delta identity or parser mismatch")
+    if d.get("schema")!=1 or d.get("repo")!=record["repo"] or d.get("base")!=record["commit"] or d.get("base_tree")!=record["git_tree"] or d.get("target")!=expected_commit or d.get("target_tree")!=expected_tree:raise GuardError("delta identity or parser mismatch")
     repo,base,version=record["repo"],record["commit"],record["parser"]
+    parser=d.get('parser');mixed=version.split('|kotlin-psi-1:',1)
+    if parser!=version and (len(mixed)!=2 or parser!=mixed[0]):raise GuardError('delta parser mismatch')
+    if psi_parser is not None:
+        from .psi_transport import TransportedPSI
+        if len(mixed)!=2 or not isinstance(psi_parser,TransportedPSI) or psi_parser.repo!=repo or psi_parser.fingerprint!='kotlin-psi-1:'+mixed[1]:
+            raise GuardError('PSI delta compiler identity mismatch')
     reader=StoredIndexReader(base_db,repo,base,version,record["db_sha256"])
-    old={}
+    old={};old_psi=set()
     for path,item in reader.iterate(repo,base):
         body=packed(item["ast"]) if "ast" in item else None
         old[path]=[path,item["mode"],item["kind"],item["blob"],item["size"],item["status"],sha(body.encode()) if body is not None else None]
+        if str(item.get('ast',{}).get('parser_fingerprint','')).startswith('kotlin-psi-1:'):old_psi.add(path)
     with reader.ledger.tx() as sql:
         if reader.state(reader.key(repo,base),sql)["root_digest"]!=record["root_digest"]:raise GuardError("base root mismatch")
     entries=d["target_entries"]
@@ -81,6 +111,7 @@ def apply_delta(base_db,record,delta_path,expected_delta_sha,expected_commit,exp
         if not isinstance(r,list) or len(r)!=5 or not path_ok(r[0]) or r[0] in paths or type(r[4]) is not int or r[4]<-1:raise GuardError("invalid target entry")
         require_sha(r[3]);paths.add(r[0])
     if [r[0] for r in entries]!=sorted(paths):raise GuardError("target ordering")
+    if git_tree_digest(entries)!=expected_tree:raise GuardError('target Git tree digest mismatch')
     changed=d["changed_records"]
     if not isinstance(changed,list) or len(changed)>len(entries):raise GuardError("delta changed budget")
     new={}
@@ -95,6 +126,24 @@ def apply_delta(base_db,record,delta_path,expected_delta_sha,expected_commit,exp
     expected={r[0] for r in entries if r[0] not in old or old[r[0]][:5]!=r}
     if set(new)!=expected or d["deleted"]!=sorted(set(old)-paths):raise GuardError("delta completeness")
     if any(new[r[0]][:5]!=r for r in entries if r[0] in new):raise GuardError("delta tree mismatch")
+    # Do not silently downgrade compiler-indexed files to Tree-sitter/OVERSIZE.
+    # Removed paths are deliberately absent from the new snapshot; unchanged PSI
+    # ASTs are reused verbatim. Every changed Kotlin file on a mixed index must
+    # have a fresh verified compiler observation, including new files.
+    psi_changed={p for p in new if p.endswith(('.kt','.kts'))} if len(mixed)==2 else set()
+    if psi_changed:
+        if psi_parser is None or set(psi_parser.rows)!=psi_changed:raise GuardError('changed Kotlin blobs require complete matching PSI delta')
+        from .psi_migration import PSI_MAX_BODY
+        for p in sorted(psi_changed):
+            r=new[p]
+            if r[1] not in ('100644','100755') or r[2]!='blob':raise GuardError('nonregular Kotlin delta')
+            raw=psi_parser.read_blob(p,r[3],r[4]);ast=psi_parser.parse(repo,expected_commit,p,r[3],raw)
+            if ast.get('parser_status')!='PSI_PRIMARY_OK':raise GuardError('Kotlin delta parse failure')
+            for symbol in ast['symbols']:symbol['repository_id']=record.get('repository_id')
+            body=packed(ast)
+            if len(body.encode())>PSI_MAX_BODY:raise GuardError('PSI delta output budget')
+            r[5:]=['PARSED',sha(body.encode()),body]
+    elif psi_parser is not None:raise GuardError('unexpected PSI delta')
     dest=Path(destination)
     restore(base_db,dest,record["db_sha256"])
     key=(repo,expected_commit,version)
@@ -128,7 +177,7 @@ def apply_delta(base_db,record,delta_path,expected_delta_sha,expected_commit,exp
         return {**record,"commit":expected_commit,"git_tree":expected_tree,"database":dest.name,"db_bytes":dest.stat().st_size,"db_sha256":h,
             "root_digest":root,"files":summary["files"],"parsed":summary["parsed"],"symbols":summary["symbols"],"parse_errors":summary["parse_errors"],
             "delta_sha256":expected_delta_sha,"delta_parsed":parsed,"delta_reused":reused,"delta_source_bytes":d["source_bytes_read"],"delta_changed_files":len(changed),
-            "delta_deleted_files":len(d["deleted"]),"final_ref_check":"requires live recheck"}
+            "delta_deleted_files":len(d["deleted"]),"delta_psi_reparsed":len(psi_changed),"delta_psi_reused":len(old_psi - set(new) - set(d["deleted"])),"final_ref_check":"requires live recheck"}
     except BaseException:
         dest.unlink(missing_ok=True)
         raise

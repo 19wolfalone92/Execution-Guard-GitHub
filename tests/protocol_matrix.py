@@ -11,7 +11,7 @@ async def run(root,tmp):
     params=StdioServerParameters(command=sys.executable,args=["-m","tests.protocol_fixture"],cwd=str(root),env={
       "EG_GITHUB_TOKEN":"test-only","EG_GITHUB_CONFIG":str(config),"EG_GITHUB_DB":str(Path(tmp)/"state.db"),
       "EG_INDEX_REPO":REPO,"EG_INDEX_ROOT":str(root)})
-    rows={}
+    rows={}; valid_args={}
     async with stdio_client(params) as (read,write):
       async with ClientSession(read,write) as session:
         await session.initialize()
@@ -28,6 +28,7 @@ async def run(root,tmp):
                 except (ValueError,AttributeError):data=result.content[0].text
             if isinstance(data,dict) and set(data)=={"result"}:data=data["result"]
             assert check(data),(name,data)
+            valid_args.setdefault(name,dict(args))
             rows.setdefault(name,{"schema":True,"valid_call":True,"negative":"NOT_APPLICABLE_NO_ARGUMENTS","scope":"mock_api_or_local"})["valid_call"]=True
             return data
         async def bad(name,args):
@@ -84,14 +85,41 @@ async def run(root,tmp):
         snapshot=await ok("get_project_snapshot",{**common,"branch":"main","expected_sha":SHA},lambda x:x["commit"]==SHA)
         await ok("get_project_snapshot",{**common,"branch":"main","expected_sha":SHA,"previous_digest":snapshot["digest"]},lambda x:x["same_snapshot"] is True)
         assert set(rows)==set(tools)
+        from jsonschema import Draft202012Validator
+        async def reject(name,args):
+            result=await session.call_tool(name,args)
+            assert result.isError,(name,result)
+            return 'PASS'
         for name,t in tools.items():
-            properties=t.inputSchema.get("properties",{})
-            if "repo" in properties:
-                # Fully populated valid-shaped request with denied namespace where possible;
-                # missing fields also fail closed at MCP validation.
-                await bad(name,{"repo":"other/project"})
-            elif name=="plan_dag":await bad(name,{"graph":{"a":["a"]}})
-            elif name=="diagnose_log":await bad(name,{"log":"x"*262145})
+            schema=t.inputSchema;Draft202012Validator.check_schema(schema)
+            assert schema.get('additionalProperties') is False
+            properties=schema.get('properties',{});required=schema.get('required',[]);args=valid_args[name]
+            row=rows[name];row['discovery']='PASS';row['strict_schema']='PASS'
+            row['unexpected_fields']=await reject(name,{**args,'__unauthorized_extension__':'x'})
+            row['oversized_input']=await reject(name,{**args,'__oversize__':'x'*524289})
+            if required:
+                key=required[0];row['missing_required']=await reject(name,{k:v for k,v in args.items() if k!=key})
+            else:row['missing_required']='N/A: no required input'
+            if properties:
+                key=next(iter(properties));typ=properties[key].get('type')
+                invalid=[] if typ!='array' else {}
+                row['invalid_type']=await reject(name,{**args,key:invalid})
+            else:row['invalid_type']='N/A: no arguments'
+            if 'repo' in properties:
+                # Preserve every other valid-shaped argument so this probes the actual isolation check.
+                await bad(name,{**args,'repo':'other/project'})
+                row['repository_isolation']='PASS'
+            elif name=='plan_dag':await bad(name,{'graph':{'a':['a']}})
+            elif name=='diagnose_log':await bad(name,{'log':'x'*262145})
+            else:row['repository_isolation']='N/A: global or pure tool, not repository input'
+            row['invalid_value']=row['negative'] if name in ('plan_dag','diagnose_log') else 'UNVERIFIED per-tool business domains'
+            row['authentication']='N/A: local operator-owned stdio; no remote transport'
+            row['remote_https']='BLOCKED: no endpoint'
+            row['actual_chatgpt']='BLOCKED: no endpoint'
+            row['response_verified']='PASS: original protocol fixture check'
+            row['timeout_handling']='UNVERIFIED per-tool timeout'
+            row['resource_limits']='PARTIAL: input cap verified; execution quota not proven for all paths'
+            row['external_api_failure']='UNVERIFIED individually'
         assert len(rows)==35
         return rows
 async def main():
@@ -100,4 +128,4 @@ async def main():
     out=Path("evidence");out.mkdir(exist_ok=True)
     (out/"protocol-matrix.json").write_text(json.dumps(rows,indent=2)+"\n")
     print("PROTOCOL_MATRIX="+json.dumps({"tools":len(rows),"valid_calls":sum(x["valid_call"] for x in rows.values()),"negative":sum(x["negative"]=="PASS" for x in rows.values()),"scope":"real stdio, simulated GitHub, no remote claim"}))
-if __name__=="__main__":asyncio.run(asyncio.wait_for(main(),timeout=90))
+if __name__=="__main__":asyncio.run(asyncio.wait_for(main(),timeout=180))

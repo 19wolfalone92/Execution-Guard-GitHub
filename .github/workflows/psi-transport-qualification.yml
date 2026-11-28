@@ -1,7 +1,7 @@
 name: One-time PSI transport qualification
 on:
   push:
-    branches: ['qualification/psi-transport-20261128']
+    branches: ['qualification/index-refresh-20261128-092']
     paths: ['tests/psi-transport-recipient.pem', 'tests/psi_transport_qualification.py', '.github/workflows/psi-transport-qualification.yml']
 permissions:
   contents: read
@@ -22,6 +22,5 @@ jobs:
           path: |
             evidence/psi-transfer.cms
             evidence/psi-transfer-manifest.json
-            evidence/kotlin-original-qualification.json
           retention-days: 1
           if-no-files-found: error

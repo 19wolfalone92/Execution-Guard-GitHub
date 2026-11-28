@@ -67,8 +67,11 @@ class GatewayTests(unittest.TestCase):
     def test_dispatch_and_reconcile(self):
         params={'workflow':'qualification.yml','idempotency_key':'gateway-task001'};r=self.authorize('EXECUTE_AUTHORIZED_WORKFLOW',params)
         v=self.invoke(r,'EXECUTE_AUTHORIZED_WORKFLOW');self.assertEqual(v['state'],'PARTIAL');self.assertEqual(v['result']['data']['dispatch_state'],'DISPATCHED');self.assertEqual(self.posts,1)
+        self.assertEqual(self.g.governor.status(REPO)['remote_pending'],1)
+        self.now+=86400 # local reservation window elapsed, external run not yet reconciled
+        self.assertEqual(self.g.governor.status(REPO)['remote_pending'],1)
         with self.assertRaises(GuardError):DurableDispatch(self.api,self.f.ledger).submit(REPO,'qualification.yml','main',self.f.head,'gateway-task001')
-        r=self.authorize('RECONCILE_TASK',{'task_id':v['result']['data']['dispatch_task_id']});x=self.invoke(r,'RECONCILE_TASK');self.assertEqual(x['state'],'SUCCEEDED');self.assertEqual(self.posts,1)
+        r=self.authorize('RECONCILE_TASK',{'task_id':v['result']['data']['dispatch_task_id']});x=self.invoke(r,'RECONCILE_TASK');self.assertEqual(x['state'],'SUCCEEDED');self.assertEqual(self.posts,1);self.assertEqual(self.g.governor.status(REPO)['remote_pending'],0)
     def test_revocation_before_send_fence(self):
         r=self.authorize('BUILD',{'workflow':'qualification.yml','idempotency_key':'gateway-revoke1'});self.revoke=(r['id'],2)
         with self.assertRaises(GuardError):self.invoke(r,'BUILD')

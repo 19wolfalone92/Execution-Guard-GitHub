@@ -9,14 +9,16 @@ async def main():
         async with stdio_client(params) as (read,write):
             async with ClientSession(read,write) as s:
                 await s.initialize();tools=(await s.list_tools()).tools
-                assert len(tools)==1 and tools[0].name=='run_engineering_workspace'
-                args=json.loads(cfg.read_text());name=tools[0].name
-                for bad in ({**args,'repository_id':2},{**args,'commit':'f'*40},{**args,'mode':'EXECUTE_AUTHORIZED_WORKFLOW'},{**args,'expected_revision':3},{**args,'repo':'other/repo'}):
+                assert {x.name for x in tools}=={'run_engineering_workspace','dispatch_workflow'}
+                args=json.loads(cfg.read_text());name='run_engineering_workspace'
+                denied=await s.call_tool('dispatch_workflow',{'repo':args['repo'],'workflow':'qualification.yml','branch':'main','expected_sha':args['commit'],'idempotency_key':'bypass-check'})
+                assert denied.isError and 'legacy mutation disabled' in denied.content[0].text,denied
+                for bad in ({**args,'repository_id':2},{**args,'commit':'f'*40},{**args,'mode':'EXECUTE_AUTHORIZED_WORKFLOW'},{**args,'expected_revision':3},{**args,'repo':'other/repo'},{**args,'repository_id':str(args['repository_id'])},{**args,'command':'echo no'},{k:v for k,v in args.items() if k!='mode'},{**args,'workspace_id':'x'*524289}):
                     result=await s.call_tool(name,bad);assert result.isError,result
                 out=await s.call_tool(name,args);assert not out.isError,out
                 value=out.structuredContent or json.loads(out.content[0].text)
                 if set(value)=={'result'}:value=value['result']
                 assert value['state']=='SUCCEEDED',value
                 again=await s.call_tool(name,args);assert again.isError
-    print('GATEWAY_PROTOCOL=PASS; one real stdio invocation, 6 negative calls; operator fixture grants; no remote OAuth or real GitHub write')
+    print('GATEWAY_PROTOCOL=PASS; one real stdio invocation, 10 gateway negatives and 1 legacy bypass denial; operator fixture grants; no remote OAuth or real GitHub write')
 if __name__=='__main__':asyncio.run(asyncio.wait_for(main(),timeout=30))

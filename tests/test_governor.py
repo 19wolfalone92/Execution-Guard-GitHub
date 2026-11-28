@@ -52,6 +52,35 @@ class GovernorTests(unittest.TestCase):
         k=self.g.reserve("fixture/a","task0001","api",V)
         with self.assertRaises(GuardError):self.g.settle("fixture/a",k,{**V,"api_calls":5})
         self.assertEqual(self.g.status("fixture/a")["used"]["api_calls"],4)
+    def test_seven_projects_and_resource_recovery(self):
+        repos=['fixture/project'+str(i) for i in range(7)]
+        for i in range(0,7,2):
+            batch=repos[i:i+2]
+            self.now+=86400
+            tokens=[self.g.reserve(r,'task000'+str(i+j),'api',V) for j,r in enumerate(batch)]
+            if len(batch)==2:
+                with self.assertRaises(GuardError):self.other().reserve('fixture/other','overflow1','api',V)
+            for r,t in zip(batch,tokens):self.other().settle(r,t,V)
+        self.assertEqual(self.g.status(repos[-1])['used']['api_calls'],4)
+    def test_remote_holds_never_expire_and_preserve_local_reconciler_slot(self):
+        ledger=Ledger(self.db);authorities=['11111111-1111-1111-1111-111111111111','22222222-2222-2222-2222-222222222222','33333333-3333-3333-3333-333333333333']
+        rows=[]
+        for i,authority in enumerate(authorities):
+            repo='fixture/project'+str(i);r=ledger.create(repo,'idem000'+str(i),'ci.yml','main',SHA,authority=authority)
+            r=ledger.advance(r,'VALIDATED','fixture');r=ledger.advance(r,'QUEUED','fixture');rows.append(r)
+        for i,r in enumerate(rows[:2]):
+            ledger.advance(r,'DISPATCHING','fixture',guard=lambda db,i=i,r=r:self.g.hold_remote(db,r['repo'],authorities[i],r['id']))
+        self.now+=86400
+        self.assertEqual(self.other().status(rows[0]['repo'])['global_remote_pending'],2)
+        r=rows[2]
+        with self.assertRaisesRegex(GuardError,'remote global concurrency'):
+            ledger.advance(r,'DISPATCHING','fixture',guard=lambda db:self.g.hold_remote(db,r['repo'],authorities[2],r['id']))
+        token=self.other().reserve(rows[0]['repo'],'reconcile1','api',V);self.g.settle(rows[0]['repo'],token,V)
+        r=ledger.get(rows[0]['repo'],rows[0]['id']);r=ledger.advance(r,'UNKNOWN','ambiguous');r=ledger.advance(r,'RECOVERING','probe');r=ledger.advance(r,'UNKNOWN','missing')
+        self.assertEqual(self.other().status(r['repo'])['global_remote_pending'],2)
+        r=ledger.advance(r,'RECOVERING','probe');ledger.advance(r,'CANCELLED','GitHub reports cancellation',7)
+        self.assertEqual(self.other().status(r['repo'])['global_remote_pending'],1)
+
 class SnapshotTests(unittest.TestCase):
     def test_freshness_and_delta(self):
         with tempfile.TemporaryDirectory() as tmp:

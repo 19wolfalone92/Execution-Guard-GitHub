@@ -92,6 +92,9 @@ class Gateway:
             # After the fence, revocation cannot unsend an external request; only reconcile.
             live=self.workspaces.row(db,repo,wid);now=self.clock()
             if live['revision']!=r['revision'] or live['fence']!=f or live['state']!='ANALYZING' or live['lease']<=now or live['expires']<=now:raise GuardError('gateway send authorization revoked or stale')
+            tasks=db.execute('SELECT task_id FROM dispatch_guard WHERE authority=?',(wid,)).fetchall()
+            if len(tasks)!=1:raise GuardError('dispatch authorization not uniquely bound')
+            self.governor.hold_remote(db,repo,wid,tasks[0]['task_id'])
         try:
             step('RESTORING','catalog-check');record=self.catalog.record(repo,branch,commit)
             if record['repository_id']!=rid:raise GuardError('gateway catalog repository mismatch')

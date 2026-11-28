@@ -23,6 +23,14 @@ class PublicSource:
         ref=self.api.call("GET",base+"/git/ref/heads/"+quote(branch,safe="/"))
         if ref.get("ref")!="refs/heads/"+branch:raise GuardError("branch identity mismatch")
         return require_sha(ref.get("object",{}).get("sha"))
+    def ancestor(self,repo,base,target):
+        require_sha(base);require_sha(target)
+        result=self.api.call('GET',self.api.base(repo)+'/compare/'+base+'...'+target)
+        if result.get('base_commit',{}).get('sha')!=base:raise GuardError('ancestry base mismatch')
+        merge=require_sha(result.get('merge_base_commit',{}).get('sha'))
+        status=result.get('status')
+        if status not in ('ahead','identical','behind','diverged'):raise GuardError('ancestry response invalid')
+        return merge==base and status in ('ahead','identical') and result.get('behind_by')==0
     def materialize(self,repo,rid,branch,sha):
         require_sha(sha)
         if not REPO.fullmatch(repo) or not safe_branch(branch):raise GuardError("unsafe mirror identity")
@@ -141,8 +149,10 @@ class Synchronizer:
         except Exception:
             return self.finish(row,error="head lookup failed")
         unchanged=head==row["head"] and row["parser"]==self.index.version
+        verify_ancestry=row["head"] is not None and row["head"]!=head
+        calls=2+int(verify_ancestry)
         try:
-            token=reservation("-check","api" if unchanged else "index",2,0 if unchanged else 313)
+            token=reservation("-check","api" if unchanged else "index",calls,0 if unchanged else 313)
         except GuardError:
             return self.finish(row,error="resource admission denied",deferred=True)
         try:
@@ -151,6 +161,9 @@ class Synchronizer:
                 settle(token,2,0,65536)
                 out=self.finish(row,head,row["tree"],row["digest"])
                 return {**out,"work":"UNCHANGED","parsed":0,"source_bytes_read":0}
+            if verify_ancestry and not self.source.ancestor(repo,row['head'],head):
+                settle(token,1,0)
+                return self.finish(row,error='non-fast-forward update; explicit operator review required',blocked=True)
             root=self.source.materialize(repo,rid,branch,head)
             tree=require_sha(git(root,"rev-parse",head+"^{tree}").decode().strip())
             result=self.index.build(repo,root,head)
@@ -158,9 +171,9 @@ class Synchronizer:
             summary=self.index.summary(repo,head)
             if summary["files"]!=result["files"]:raise GuardError("index count mismatch")
             if self.source.head(repo,rid,branch)!=head:raise GuardError("branch moved before publication")
-            settle(token,2,result["processed_segments"]+result["resumed_segments"],65536)
+            settle(token,calls,result["processed_segments"]+result["resumed_segments"],65536)
             out=self.finish(row,head,tree,result["root_digest"])
             return {**out,"work":"INDEXED","index":result,"summary":summary,
-                    "ancestry":"unverified; shallow mirror; immutable snapshot switch, not merge"}
+                    "ancestry":"FAST_FORWARD_VERIFIED" if verify_ancestry else "INITIAL_OR_SAME_HEAD"}
         except Exception:
             return self.finish(row,error="synchronization failed or source moved")

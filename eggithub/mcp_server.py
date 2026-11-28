@@ -2,7 +2,7 @@
 import json
 import os
 import uuid
-from mcp.server.fastmcp import FastMCP
+from .mcp_guard import StrictMCP
 from .core import GitHub, GuardError
 from .durable import Ledger, DurableDispatch
 from .run_mutations import RunMutations
@@ -25,7 +25,7 @@ def main():
     meter = ResourceMeter(ledger=ledger)
     with open(os.environ["EG_GITHUB_CONFIG"], encoding="utf-8") as file:
         client = GitHub(os.environ["EG_GITHUB_TOKEN"], json.load(file), meter)
-    server = FastMCP("Execution Guard GitHub")
+    server = StrictMCP("Execution Guard GitHub",gateway_only=bool(os.environ.get("EG_GATEWAY_OWNER")))
     governor = Governor(ledger) if ledger else None
     snapshots = ProjectSnapshots(client,ledger) if ledger else None
     durable = DurableDispatch(client, ledger) if ledger else None

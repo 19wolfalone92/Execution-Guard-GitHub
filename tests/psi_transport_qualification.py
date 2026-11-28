@@ -6,20 +6,22 @@ from pathlib import Path
 from eggithub.code_index import packed, sha
 from eggithub.index_delta import export_delta
 from eggithub.index_transport import openssl
-from tests.kotlin_original_qualification import main as qualify
+from tests.kotlin_original_qualification import compiler,digest
+from eggithub.kotlin_psi import KotlinPSI
+import base64
 REPO='19wolfalone92/williams'
-BASE='72ed032516d48ce01f4d9515aa9d20787eb8dace'
-TARGET='2c166e75c2b7cf5a5e4071c7f58e4100a78b76b7'
-TARGET_TREE='f09108f99b95d1e5e723b4a124804ea99f354a9f'
-RECIPIENT='10b58902322b2db403b7a8f3bc0f0e9eb3c35d3f58010f451bcde57ff243009b'
+BASE='2c166e75c2b7cf5a5e4071c7f58e4100a78b76b7'
+TARGET='611cf543a125fa8b2de862630f814810ea78db13'
+TARGET_TREE='7ee0bdacf3d3c1b48fd2aa86ab198e63e3f42640'
+RECIPIENT='678daf260e332748481bfaad3107c619e8c0bc81e36902ca17b4931973a96e90'
 def main():
     if os.environ.get('GITHUB_REPOSITORY','').lower()!='19wolfalone92/execution-guard-github':raise RuntimeError('qualification namespace')
-    if os.environ.get('GITHUB_REF')!='refs/heads/qualification/psi-transport-20261128':raise RuntimeError('qualification branch')
+    if os.environ.get('GITHUB_REF')!='refs/heads/qualification/index-refresh-20261128-092':raise RuntimeError('qualification branch')
     out=Path('evidence');out.mkdir(exist_ok=True)
     cert=Path('tests/psi-transport-recipient.pem');fp=openssl('x509','-in',cert,'-noout','-fingerprint','-sha256').decode().split('=',1)[1].strip().replace(':','').lower()
     if fp!=RECIPIENT:raise RuntimeError('recipient mismatch')
     openssl('x509','-in',cert,'-noout','-checkend',0)
-    rows=[];qualify(rows);assert len(rows)==17
+    rows=[]
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)/'repo';root.mkdir()
         env={'PATH':os.environ['PATH'],'HOME':tmp,'GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null','GIT_TERMINAL_PROMPT':'0','GIT_ASKPASS':'/bin/false','GIT_LFS_SKIP_SMUDGE':'1'}
@@ -28,10 +30,23 @@ def main():
         for c in (BASE,TARGET):git('fetch','--depth=1','--no-tags','--no-recurse-submodules','https://github.com/'+REPO+'.git',c)
         delta=export_delta(root,REPO,BASE,TARGET,multilingual=True);assert delta['target_tree']==TARGET_TREE
         deltas={REPO:delta}
+        toolroot=Path(tmp)/'compiler';toolroot.mkdir()
+        _,_,classes,_=compiler(toolroot,'2.3.21')
+        home=toolroot/'2.3.21'/'kotlinc';adapter=KotlinPSI(home,'2.3.21',digest(home/'lib/kotlin-compiler.jar'),classes)
+        for r in delta['changed_records']:
+            path,mode,kind,blob,size=r[:5]
+            if not path.endswith(('.kt','.kts')):continue
+            raw=subprocess.check_output(['git','-C',str(root),'cat-file','blob',blob],env=env,timeout=60)
+            assert len(raw)==size and hashlib.sha1(f'blob {size}\0'.encode()+raw).hexdigest()==blob
+            ast=adapter.parse(REPO,TARGET,path,blob,raw)
+            assert ast['parser_status']=='PSI_PRIMARY_OK',path
+            rows.append({'repo':REPO,'commit':TARGET,'path':path,'blob':blob,'raw_base64':base64.b64encode(raw).decode(),'ast':ast})
+        assert len(rows)==5
+        os.environ['EG_TEST_KOTLIN_HOME']=str(home);os.environ['EG_TEST_KOTLIN_VERSION']='2.3.21'
+        subprocess.run([__import__('sys').executable,'-m','unittest','tests.test_psi_migration'],check=True,timeout=180)
         # Only known, explicitly authorized public repositories, exact commits.
-        targets=[('19wolfalone92/execution-guard','097466cd33842f6dafabc5e3411c84fb6f1e5d52','9d716060334f709eb20794867fd0a3318ade9603','87f7cb3b276aca345892cc0d1ed5c81b4cf163b6'),
-                 ('19wolfalone92/execution-guard-lab','f2c0178ed7219136f47fa3298296fcd2d326cc5b','6e60a6e0e9c7f820cebae35cf31bf9254738e0cc','51b1b5fdafbf56fd6662c612e04ca648cb08d5a1'),
-                 ('19wolfalone92/execution-guard-github','a0f684b5993400ef97e4df2b32df62ca8125c655',os.environ['GITHUB_SHA'],None)]
+        targets=[('19wolfalone92/execution-guard','9d716060334f709eb20794867fd0a3318ade9603','107b572c4daead9312ed86027d04205de421d880','54b0844e3a718d179b473f777aacbf33e8916df2'),
+                 ('19wolfalone92/execution-guard-lab','6e60a6e0e9c7f820cebae35cf31bf9254738e0cc','ee31f26331d8e7303f7f1b691d461326551f9658','41592edfe55082aecdc6c979129945692bf42a4c')]
         for name,base,target,tree in targets:
             from eggithub.core import require_sha
             require_sha(base);require_sha(target)

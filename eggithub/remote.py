@@ -10,7 +10,7 @@ import threading
 import time
 from urllib.parse import urlsplit,urlencode
 from urllib.request import Request,build_opener
-from mcp.server.fastmcp import FastMCP
+from .mcp_guard import StrictMCP
 from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.transport_security import TransportSecuritySettings
@@ -104,7 +104,7 @@ def make_server(api,ledger,verifier,issuer,resource,port=8000,catalog=None):
     issuer,resource=https_url(issuer),https_url(resource)
     if urlsplit(resource).path!="/mcp":raise GuardError("resource URL must end in /mcp")
     host=urlsplit(resource).netloc
-    mcp=FastMCP("Execution Guard GitHub Read Only",host="127.0.0.1",port=port,
+    mcp=StrictMCP("Execution Guard GitHub Read Only",host="127.0.0.1",port=port,
                 stateless_http=True,json_response=True,token_verifier=verifier,
                 auth=AuthSettings(issuer_url=issuer,resource_server_url=resource,required_scopes=["eg:read"]),
                 transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,
@@ -113,9 +113,16 @@ def make_server(api,ledger,verifier,issuer,resource,port=8000,catalog=None):
     with ledger.tx() as db:
         db.execute("""CREATE TABLE IF NOT EXISTS remote_audit(seq INTEGER PRIMARY KEY AUTOINCREMENT,
           at REAL NOT NULL,repo TEXT NOT NULL,tool TEXT NOT NULL,ok INTEGER NOT NULL)""")
+    from .governor import Governor
+    import uuid
+    governor=Governor(ledger)
     def checked(tool,repo,fn):
         # Never store request body, raw source, credentials, or GitHub error payloads.
         api.base(repo);repo=repo.lower();ok=False
+        reservation=None
+        if tool!='get_engineering_context':
+            resources={'api_calls':4 if tool=='get_run_summary' else 1,'index_segments':0,'context_bytes':65536}
+            reservation=governor.reserve(repo,uuid.uuid4().hex,'api',resources)
         try:
             value=fn()
             if len(json.dumps(value,separators=(",",":"),ensure_ascii=False).encode())>65536:
@@ -123,6 +130,8 @@ def make_server(api,ledger,verifier,issuer,resource,port=8000,catalog=None):
             ok=True
             return value
         finally:
+            if reservation is not None:
+                governor.settle(repo,reservation,resources)
             with ledger.tx() as db:
                 db.execute("INSERT INTO remote_audit(at,repo,tool,ok) VALUES (?,?,?,?)",(time.time(),repo,tool,int(ok)))
                 db.execute("DELETE FROM remote_audit WHERE seq <= (SELECT coalesce(max(seq),0)-10000 FROM remote_audit)")
@@ -140,7 +149,7 @@ def make_server(api,ledger,verifier,issuer,resource,port=8000,catalog=None):
         return checked("get_run_summary",repo,lambda:batch_read(api,repo,[{"kind":k,"run_id":run_id} for k in ("run","jobs","artifacts")]))
     if catalog is not None:
         from .engineering_context import EngineeringContext
-        ctx=EngineeringContext(api,ledger,catalog)
+        ctx=EngineeringContext(api,ledger,catalog,governor)
         @mcp.tool(annotations=read)
         def get_engineering_context(repo:str,branch:str,commit:str,names:list[str],paths:list[str]|None=None,budget:int=16384,include_source:bool=False,previous:str|None=None,source_symbol_id:str|None=None,source_offset:int=0)->dict:
             """Read a verified operator-provisioned index, confirm live HEAD, and return bounded syntax context. FULL tests remain mandatory."""

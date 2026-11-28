@@ -101,6 +101,12 @@ class Ledger:
                 raise GuardError("concurrent state change; reread before continuing")
             db.execute("INSERT INTO dispatch_event VALUES (?,?,?,?,?)",
                        (row["id"],row["revision"]+1,state,now,detail))
+            # A local expiry or ambiguous outcome cannot free an external run
+            # slot. Only the correlated completed run, observed by reconciliation,
+            # may close its durable reservation. VERIFYING means completed but
+            # jobs/artifacts still require their own qualification.
+            if row['state']=='RECOVERING' and state in {'VERIFYING','FAILED','CANCELLED'} and type(run_id) is int and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gov_remote'").fetchone():
+                db.execute("UPDATE gov_remote SET state='COMPLETED',run_id=?,completed=? WHERE task_id=? AND repo=? AND state='PENDING'",(run_id,now,row['id'],row['repo']))
             return dict(db.execute("SELECT * FROM dispatch_task WHERE id=?",(row["id"],)).fetchone())
 
     def history(self, repo, task):

@@ -21,6 +21,19 @@ class Governor:
             db.execute("""CREATE TABLE IF NOT EXISTS gov_res(id TEXT PRIMARY KEY,repo TEXT,task TEXT,operation TEXT,window INTEGER,expires REAL,state TEXT,
                 requested TEXT,actual TEXT,UNIQUE(repo,task,operation))""")
             db.execute("CREATE INDEX IF NOT EXISTS gov_window ON gov_res(window,repo,state)")
+            # Separate remote-run slots from local leases so reconciliation can
+            # proceed even while all remote slots are occupied. No TTL release.
+            db.execute("""CREATE TABLE IF NOT EXISTS gov_remote(task_id TEXT PRIMARY KEY,repo TEXT NOT NULL,
+                authority TEXT NOT NULL,state TEXT NOT NULL,created REAL NOT NULL,run_id INTEGER,completed REAL)""")
+    def hold_remote(self,db,repo,authority,task_id):
+        """Called in the same transaction as the durable dispatch send fence."""
+        repo=repo.lower();now=self.clock()
+        row=db.execute("SELECT d.repo,d.state,g.authority FROM dispatch_task d JOIN dispatch_guard g ON d.id=g.task_id WHERE d.id=?",(task_id,)).fetchone()
+        if not row or (row['repo'],row['state'],row['authority'])!=(repo,'QUEUED',authority):raise GuardError('remote reservation dispatch binding')
+        if db.execute("SELECT count(*) FROM gov_remote WHERE state='PENDING'").fetchone()[0]>=self.global_slots:raise GuardError('remote global concurrency exhausted')
+        if db.execute("SELECT count(*) FROM gov_remote WHERE state='PENDING' AND repo=?",(repo,)).fetchone()[0]>=self.project_slots:raise GuardError('remote project concurrency exhausted')
+        if db.execute('SELECT 1 FROM gov_remote WHERE task_id=?',(task_id,)).fetchone():raise GuardError('remote reservation duplicate')
+        db.execute("INSERT INTO gov_remote VALUES(?,?,?,'PENDING',?,NULL,NULL)",(task_id,repo,authority,now))
     @staticmethod
     def validate(values):
         if not isinstance(values,dict) or set(values)!=set(METRICS) or any(type(x)is not int or not 0<=x<=2**31 for x in values.values()):raise GuardError("invalid resource vector")
@@ -68,4 +81,6 @@ class Governor:
         with self.ledger.tx() as db:
             self.cleanup(db,now)
             return {"window":window,"repo":repo.lower(),"used":self.sums(db,window,repo.lower()),"limits":self.project_limits,
-                    "global_used":self.sums(db,window),"global_limits":self.global_limits,"scope":"single shared SQLite volume; admission units, not billing"}
+                    "global_used":self.sums(db,window),"global_limits":self.global_limits,
+                    "remote_pending":db.execute("SELECT count(*) FROM gov_remote WHERE state='PENDING' AND repo=?",(repo.lower(),)).fetchone()[0],
+                    "global_remote_pending":db.execute("SELECT count(*) FROM gov_remote WHERE state='PENDING'").fetchone()[0],"scope":"single shared SQLite volume; admission units, not billing"}

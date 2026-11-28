@@ -47,6 +47,31 @@ class TestPSI(unittest.TestCase):
         self.rec={'repository_id':1,'repo':'fixture/repo','commit':self.commit,'parser':idx.version,'db_sha256':digest_file(self.db),'root_digest':res['root_digest']}
     def parse(self,raw=SOURCE):
         b=hashlib.sha1(f'blob {len(raw)}\0'.encode()+raw).hexdigest();return self.psi.parse('fixture/repo',self.commit,'A.kt',b,raw)
+    def test_delta_preserves_compiler_symbols_and_fails_closed(self):
+        import base64
+        from eggithub.index_delta import export_delta,apply_delta
+        from eggithub.psi_transport import TransportedPSI
+        from eggithub.code_index import packed,sha
+        self.rec['git_tree']=self.g('rev-parse',self.commit+'^{tree}')
+        dest=self.p/'mixed.db';mixed=migrate(self.rec,self.db,dest,self.psi,lambda p,b,n:SOURCE,['A.kt'])
+        (self.git/'plain.py').write_text('def keep(): return 42\n');self.g('add','.');self.g('commit','-qm','python change');target=self.g('rev-parse','HEAD');tree=self.g('rev-parse','HEAD^{tree}')
+        d=export_delta(self.git,'fixture/repo',self.commit,target);raw=packed(d).encode();p=self.p/'delta.json';p.write_bytes(raw)
+        first=apply_delta(dest,mixed,p,sha(raw),target,tree,self.p/'next.db')
+        self.assertEqual(first['delta_psi_reused'],1)
+        self.assertEqual(first['delta_psi_reparsed'],0)
+        rd=StoredIndexReader(self.p/'next.db','fixture/repo',target,first['parser'],first['db_sha256'])
+        self.assertEqual(rd.relevant('same')['definition_count'],2)
+        # A changed Kotlin file cannot silently lose its prior compiler AST.
+        changed=SOURCE+b'\nfun fresh() = 42\n';(self.git/'A.kt').write_bytes(changed);self.g('add','.');self.g('commit','-qm','kotlin change');next_head=self.g('rev-parse','HEAD');next_tree=self.g('rev-parse','HEAD^{tree}')
+        d=export_delta(self.git,'fixture/repo',target,next_head);raw=packed(d).encode();p.write_bytes(raw)
+        with self.assertRaisesRegex(GuardError,'require complete matching PSI delta'):
+            apply_delta(self.p/'next.db',first,p,sha(raw),next_head,next_tree,self.p/'bad.db')
+        blob=self.g('rev-parse','HEAD:A.kt');ast=self.psi.parse('fixture/repo',next_head,'A.kt',blob,changed)
+        tr=TransportedPSI('fixture/repo',self.psi.version,[{'repo':'fixture/repo','commit':next_head,'path':'A.kt','blob':blob,'raw_base64':base64.b64encode(changed).decode(),'ast':ast}])
+        result=apply_delta(self.p/'next.db',first,p,sha(raw),next_head,next_tree,self.p/'updated.db',tr)
+        self.assertEqual(result['delta_psi_reparsed'],1)
+        r=StoredIndexReader(self.p/'updated.db','fixture/repo',next_head,result['parser'],result['db_sha256']);self.assertEqual(r.relevant('fresh')['definition_count'],1)
+
     def test_ranges_and_types(self):
         d=self.parse();self.assertEqual(d['parser_status'],'PSI_PRIMARY_OK');s=d['symbols'];self.assertIn('import kotlin.String',d['imports']);self.assertEqual(len([x for x in s if x['name']=='same']),2)
         self.assertTrue({'class','interface','annotation_class','annotation','constructor','extension_function','object','property','method','function'}.issubset({x['kind'] for x in s}));self.assertEqual(len({x['symbol_id'] for x in s}),len(s))

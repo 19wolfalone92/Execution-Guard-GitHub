@@ -19,6 +19,11 @@ class DeltaTests(unittest.TestCase):
             tree=cmd(root,"rev-parse",target+"^{tree}")
             with self.assertRaises(GuardError):apply_delta(p/"base.db",record,path,"0"*64,target,tree,p/"bad.db")
             with self.assertRaises(GuardError):apply_delta(p/"base.db",record,path,h,target,"0"*40,p/"bad.db")
+            # A self-consistent delta digest is insufficient: leaves must reconstruct the trusted Git tree.
+            forged=json.loads(raw);forged['target_entries'][0][3]='f'*40
+            forged_raw=packed(forged).encode();(p/'forged.json').write_bytes(forged_raw)
+            with self.assertRaisesRegex(GuardError,'tree digest mismatch'):
+                apply_delta(p/'base.db',record,p/'forged.json',hashlib.sha256(forged_raw).hexdigest(),target,tree,p/'bad.db')
             result=apply_delta(p/"base.db",record,path,h,target,tree,p/"new.db")
             cold=SegmentedIndex(Ledger(p/"cold.db")).build(REPO,root,target)
             self.assertEqual(result["root_digest"],cold["root_digest"])
