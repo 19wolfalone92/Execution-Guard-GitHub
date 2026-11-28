@@ -1,6 +1,7 @@
 """Bounded GitHub Actions API client. No generic request tool."""
 import json
 import re
+import threading
 from urllib.parse import quote, urlencode
 from urllib.request import Request, HTTPRedirectHandler, build_opener
 from urllib.error import HTTPError, URLError
@@ -86,6 +87,10 @@ class GitHub:
             self.repos[repo.lower()] = workflows
         self.token, self.transport = token, transport
         self.allow_mutations = config.get("allow_mutations", False)
+        self.request_lock = threading.Lock()
+        self.request_count = 0
+        self.batch_lock = threading.Lock()
+        self.batch_budget = None
 
     def base(self, repo):
         if not isinstance(repo, str) or not REPO.fullmatch(repo) or repo.lower() not in self.repos:
@@ -93,6 +98,8 @@ class GitHub:
         return "/repos/" + repo.lower()
 
     def call(self, method, path, body=None, expected=200):
+        with self.request_lock:
+            self.request_count += 1
         status, result = self.transport(method, path, body, self.token)
         if status != expected:
             raise GuardError(f"unexpected GitHub HTTP {status}")

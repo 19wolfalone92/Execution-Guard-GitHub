@@ -9,7 +9,7 @@ import time
 from pathlib import PurePosixPath
 from .core import GuardError, require_sha
 
-VERSION="py-ast-1:"+sys.version.split()[0]
+VERSION="py-ast-2:"+sys.version.split()[0]
 MAX_FILES=512
 MAX_BYTES=4*1024*1024
 MAX_FILE=128*1024
@@ -71,7 +71,7 @@ class CodeIndex:
     def __init__(self,ledger):
         self.ledger=ledger
         with ledger.tx() as db:
-            db.execute("CREATE TABLE IF NOT EXISTS code_snapshot(repo TEXT,commit_sha TEXT,version TEXT,manifest TEXT,PRIMARY KEY(repo,commit_sha,version))")
+            db.execute("CREATE TABLE IF NOT EXISTS code_snapshot_v2(repo TEXT,commit_sha TEXT,version TEXT,manifest TEXT,digest TEXT,PRIMARY KEY(repo,commit_sha,version))")
             db.execute("CREATE TABLE IF NOT EXISTS code_ast(repo TEXT,path TEXT,blob TEXT,version TEXT,body TEXT,digest TEXT,PRIMARY KEY(repo,path,blob,version))")
     def build(self,repo,root,commit):
         require_sha(commit)
@@ -86,7 +86,7 @@ class CodeIndex:
             path=path.decode("utf-8")
             if len(path)>512 or len(files)>=MAX_FILES:raise GuardError("tree budget")
             files[path]={"blob":blob,"mode":mode,"kind":kind}
-        parsed=reused=total=0
+        parsed=reused=total=ast_bytes=0
         with self.ledger.tx() as db:
             for path,item in files.items():
                 if not path.endswith(".py") or item["mode"] not in ("100644","100755"):continue
@@ -104,17 +104,20 @@ class CodeIndex:
                     body=packed(data)
                     if len(body.encode())>MAX_FILE*4:raise GuardError("AST budget exceeded")
                     db.execute("INSERT OR REPLACE INTO code_ast VALUES (?,?,?,?,?,?)",(repo,path,blob,VERSION,body,sha(body.encode())))
+                ast_bytes+=len(packed(data).encode())
+                if ast_bytes>8*MAX_BYTES:raise GuardError("total AST budget exceeded")
                 item["parsed"]=True
             manifest=packed(files)
-            db.execute("INSERT OR REPLACE INTO code_snapshot VALUES (?,?,?,?)",(repo,commit,VERSION,manifest))
+            db.execute("INSERT OR REPLACE INTO code_snapshot_v2 VALUES (?,?,?,?,?)",(repo,commit,VERSION,manifest,sha(manifest.encode())))
         return {"commit":commit,"files":len(files),"parsed":parsed,"reused":reused,"source_bytes_read":total,
                 "wall_seconds":time.perf_counter()-start,"cpu_seconds":time.process_time()-cpu,"parser":VERSION,
                 "scope":"Python AST; other Git paths indexed by metadata only"}
     def load(self,repo,commit):
         require_sha(commit)
         with self.ledger.tx() as db:
-            row=db.execute("SELECT manifest FROM code_snapshot WHERE repo=? AND commit_sha=? AND version=?",(repo,commit,VERSION)).fetchone()
+            row=db.execute("SELECT manifest,digest FROM code_snapshot_v2 WHERE repo=? AND commit_sha=? AND version=?",(repo,commit,VERSION)).fetchone()
             if not row:raise GuardError("snapshot not found")
+            if sha(row["manifest"].encode())!=row["digest"]:raise GuardError("snapshot integrity failure")
             manifest=json.loads(row["manifest"])
             for path,item in manifest.items():
                 if not item.get("parsed"):continue
@@ -158,7 +161,7 @@ class CodeIndex:
         tests=sorted(p for p in new if re.fullmatch(r"tests/(?:test_[A-Za-z0-9_]+)\.py",p))
         targeted=sorted(set(tests)&affected)
         reasons=[]
-        if any(not p.startswith("fixtures/impact/") for p in changed):reasons.append("outside explicitly qualified fixture scope")
+        if changed:reasons.append("production coverage mapping not qualified")
         if any(p not in old or p not in new or not p.endswith(".py") for p in changed):reasons.append("structural or non-Python change")
         if any(x.get("ast",{}).get("uncertain") or x.get("ast",{}).get("error") for x in new.values() if x.get("parsed")):reasons.append("dynamic or incomplete analysis")
         if changed and not targeted:reasons.append("no proven test mapping")

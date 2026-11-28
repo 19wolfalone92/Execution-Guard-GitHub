@@ -14,9 +14,11 @@ from eggithub.context import summarize
 
 def main():
     repo=os.environ["GITHUB_REPOSITORY"]
-    rid=int(os.environ["GITHUB_RUN_ID"])
+    rid=int(os.environ["EG_COMPARE_RUN_ID"])
+    current_run=int(os.environ["GITHUB_RUN_ID"])
     meter=ResourceMeter()
     api=GitHub(os.environ["EG_GITHUB_TOKEN"],{"repositories":{repo:{"workflows":{}}}},meter)
+    assert api.run(repo,rid)["status"]=="completed", "comparison requires completed immutable run attempt"
     items=[{"kind":k,"run_id":rid} for k in ("run","jobs","artifacts")]
     comparisons=[]
     for i in range(3):
@@ -61,7 +63,8 @@ def main():
     result["meter"]=meter.snapshot()
     result["meter_note"]="raw log redirect HTTP requests not included in JSON transport meter"
     result["commit"]=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
-    result["run_id"]=rid
+    result["run_id"]=current_run
+    result["compared_run_id"]=rid
     Path("evidence").mkdir(exist_ok=True)
     Path("evidence/live-experiments.json").write_text(json.dumps(result,indent=2)+"\n")
     with open("evidence/batch-experiment.csv","w",newline="") as f:
