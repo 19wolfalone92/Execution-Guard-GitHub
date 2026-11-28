@@ -98,7 +98,7 @@ class BodyLimit:
             return await receive()
         return await self.app(scope,replay,send)
 
-def make_server(api,ledger,verifier,issuer,resource,port=8000):
+def make_server(api,ledger,verifier,issuer,resource,port=8000,catalog=None):
     if api.allow_mutations:raise GuardError("remote candidate requires read-only configuration")
     if len(api.repos)!=1:raise GuardError("remote candidate requires exactly one approved repository")
     issuer,resource=https_url(issuer),https_url(resource)
@@ -138,6 +138,13 @@ def make_server(api,ledger,verifier,issuer,resource,port=8000):
     @mcp.tool(annotations=read)
     def get_run_summary(repo:str,run_id:int)->dict:
         return checked("get_run_summary",repo,lambda:batch_read(api,repo,[{"kind":k,"run_id":run_id} for k in ("run","jobs","artifacts")]))
+    if catalog is not None:
+        from .engineering_context import EngineeringContext
+        ctx=EngineeringContext(api,ledger,catalog)
+        @mcp.tool(annotations=read)
+        def get_engineering_context(repo:str,branch:str,commit:str,names:list[str],paths:list[str]|None=None,budget:int=16384,include_source:bool=False,previous:str|None=None)->dict:
+            """Read a verified operator-provisioned index, confirm live HEAD, and return bounded syntax context. FULL tests remain mandatory."""
+            return checked("get_engineering_context",repo,lambda:ctx.get(repo,branch,commit,names,paths,budget,include_source,previous))
     return mcp
 
 def main():
@@ -151,6 +158,12 @@ def main():
         os.environ["EG_OAUTH_OWNER_SUB"],os.environ["EG_OAUTH_CLIENT_ID"],os.environ["EG_OAUTH_CLIENT_SECRET"])
     port=int(os.environ.get("EG_REMOTE_PORT","8000"))
     if not 1024<=port<=65535:raise GuardError("invalid loopback port")
-    mcp=make_server(api,ledger,verifier,issuer,resource,port)
+    catalog=None
+    if os.environ.get("EG_INDEX_CATALOG"):
+        from .engineering_context import IndexCatalog
+        repo=next(iter(api.repos))
+        catalog=IndexCatalog(os.environ["EG_INDEX_CATALOG"],os.environ["EG_INDEX_STORAGE"],os.environ["EG_INDEX_CATALOG_SHA256"],
+            {repo:(int(os.environ["EG_INDEX_REPOSITORY_ID"]),os.environ["EG_INDEX_BRANCH"])})
+    mcp=make_server(api,ledger,verifier,issuer,resource,port,catalog)
     uvicorn.run(BodyLimit(mcp.streamable_http_app()),host="127.0.0.1",port=port,access_log=False)
 if __name__=="__main__":main()

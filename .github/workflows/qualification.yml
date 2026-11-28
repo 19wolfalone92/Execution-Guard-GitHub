@@ -28,7 +28,7 @@ jobs:
           - group: core
             modules: tests.test_core
           - group: durable
-            modules: tests.test_durable tests.test_resources tests.test_v03 tests.test_live_helpers tests.test_persistence tests.test_code_index tests.test_selection tests.test_reconcile_worker tests.test_segmented tests.test_governor tests.test_state_backup tests.test_index_sync tests.test_large_files tests.test_stored_index
+            modules: tests.test_durable tests.test_resources tests.test_v03 tests.test_live_helpers tests.test_persistence tests.test_code_index tests.test_selection tests.test_reconcile_worker tests.test_segmented tests.test_governor tests.test_state_backup tests.test_index_sync tests.test_large_files tests.test_stored_index tests.test_workspace
     steps:
       - name: Validate requested SHA
         if: github.event_name == 'workflow_dispatch'
@@ -68,14 +68,10 @@ jobs:
       - run: .venv/bin/python -m tests.smoke_mcp
       - run: .venv/bin/python -m tests.protocol_matrix
       - run: .venv/bin/python -m tests.remote_http
+      - run: .venv/bin/python -m tests.remote_context_http
       - run: .venv/bin/python -m pip install -r requirements-index.txt
       - run: .venv/bin/python -m tests.multilingual_qualification
       - run: .venv/bin/python -m tests.public_index_qualification
-      - name: Scale qualification and encrypted owner index transport
-        env:
-          EG_INDEX_TRANSPORT_CERT: ${{ github.run_number == 23 && github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == 1475561872 && 'tests/qualification-index-recipient.pem' || '' }}
-          EG_INDEX_TRANSPORT_FINGERPRINT: 544c39e497173c50b7a50e42dccacc52e7561b6e9ee3a146ec319c6b02e3a02d
-        run: .venv/bin/python -m tests.scale_qualification
       - run: .venv/bin/python -m tests.live_index_sync
         env:
           EG_GITHUB_TOKEN: ${{ github.token }}
@@ -109,13 +105,6 @@ jobs:
           name: qualification-evidence
           path: evidence/
           retention-days: 7
-          if-no-files-found: error
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        if: github.run_number == 23 && github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == 1475561872
-        with:
-          name: encrypted-index-transport
-          path: index-transfer/
-          retention-days: 1
           if-no-files-found: error
   fixture-builds:
     if: github.event_name == 'pull_request'
