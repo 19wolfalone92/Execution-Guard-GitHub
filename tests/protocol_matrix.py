@@ -57,7 +57,7 @@ async def run(root,tmp):
         await ok("list_workflows",common,lambda x:x["items"][0]["id"]==1)
         await ok("list_runners",common,lambda x:x["items"]==[])
         await ok("list_caches",common,lambda x:x["items"]==[])
-        await ok("plan_dag",{"graph":{"a":[],"b":["a"]}},lambda x:x==[["a"],["b"]])
+        await ok("plan_dag",{"graph":{"a":[],"b":["a"]}},lambda x:x["batches"]==[["a"],["b"]])
         await ok("build_fingerprint",{**common,"expected_sha":SHA,"adapter":"python","inputs":{"a":"b"*64}},lambda x:isinstance(x,str) and len(x)==64)
         await ok("diagnose_log",{"log":"AssertionError: fixture"},lambda x:x["candidates"]["TEST_ERROR"]==1)
         await ok("get_resource_usage",{},lambda x:x["api_calls"]>0)

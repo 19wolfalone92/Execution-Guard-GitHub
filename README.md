@@ -45,3 +45,5 @@ Set EG_INDEX_REPO to the one permitted repository and EG_INDEX_ROOT to a trusted
 0.4.1: AST snapshots have integrity digests and bounded aggregate size; old index rows are retained but must be rebuilt under the new version. Batch deduplicates reads and can reuse a conservative five-second local rate estimate; stops on unknown transport failure. It does not guarantee account-wide quota coordination. Fixed fixture QUICK/TARGETED/FULL test selection and mutation experiment are isolated from production; production impact reports still require FULL.
 
 0.4.2 adds a separate complete stdio protocol fixture matrix. GitHub transport and log bytes are simulated in a test-only launcher; actual remote writes and authentication are not claimed. Negative input checks do not constitute full security certification.
+
+0.4.2 protocol correction: plan_dag returns an object with a batches field rather than a bare nested list, because the SDK flattens nested list content and loses batch boundaries. The Python dag_batches function is unchanged. MCP clients must read the batches field.

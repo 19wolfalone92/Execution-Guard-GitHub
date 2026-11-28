@@ -102,8 +102,8 @@ def main():
         return client.page(repo,"/actions/caches","actions_caches",("id","ref","key","size_in_bytes","last_accessed_at"),page,limit)
 
     @server.tool(annotations=read_only)
-    def plan_dag(graph: dict[str,list[str]], parallelism: int=4) -> list:
-        return dag_batches(graph,parallelism)
+    def plan_dag(graph: dict[str,list[str]], parallelism: int=4) -> dict:
+        return {"batches":dag_batches(graph,parallelism)}
 
     @server.tool(annotations=read_only)
     def build_fingerprint(repo: str, expected_sha: str, adapter: str, inputs: dict[str,str]) -> str:
