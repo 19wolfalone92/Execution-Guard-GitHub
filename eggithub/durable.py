@@ -51,21 +51,31 @@ class Ledger:
         finally:
             db.close()
 
-    def create(self, repo, idem, workflow, branch, sha):
+    def create(self, repo, idem, workflow, branch, sha, *, authority=None):
         if not isinstance(idem,str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,64}",idem):
             raise GuardError("invalid idempotency key")
         spec = json.dumps([workflow,branch,sha], separators=(",",":"))
+        if authority is not None and (not isinstance(authority,str) or not re.fullmatch(r"[a-f0-9-]{36}",authority)):
+            raise GuardError("invalid dispatch authorization binding")
         with self.tx() as db:
+            if authority is not None:
+                db.execute("CREATE TABLE IF NOT EXISTS dispatch_guard(task_id TEXT PRIMARY KEY,authority TEXT NOT NULL)")
             row = db.execute("SELECT * FROM dispatch_task WHERE repo=? AND idem=?",(repo,idem)).fetchone()
             if row:
                 if row["spec"] != spec:
                     raise GuardError("idempotency key conflicts with task specification")
+                binding=None
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dispatch_guard'").fetchone():
+                    bound=db.execute("SELECT authority FROM dispatch_guard WHERE task_id=?",(row['id'],)).fetchone()
+                    binding=bound['authority'] if bound else None
+                if binding!=authority:raise GuardError("dispatch authorization binding conflict")
                 return dict(row)
             task = str(uuid.uuid4())
             now = time.time()
             db.execute("INSERT INTO dispatch_task VALUES (?,?,?,?,?,0,NULL,?,?)",
                        (task,repo,idem,spec,"CREATED",now,"created"))
             db.execute("INSERT INTO dispatch_event VALUES (?,0,?,?,?)",(task,"CREATED",now,"created"))
+            if authority is not None:db.execute("INSERT INTO dispatch_guard VALUES (?,?)",(task,authority))
             return dict(db.execute("SELECT * FROM dispatch_task WHERE id=?",(task,)).fetchone())
 
     def get(self, repo, task):
@@ -75,11 +85,12 @@ class Ledger:
                 raise GuardError("task not found in repository")
             return dict(row)
 
-    def advance(self, row, state, detail, run_id=None):
+    def advance(self, row, state, detail, run_id=None, *, guard=None):
         if state not in EDGES.get(row["state"],set()):
             raise GuardError("invalid task transition")
         now = time.time()
         with self.tx() as db:
+            if guard is not None:guard(db)
             try:
                 cur = db.execute("""UPDATE dispatch_task SET state=?,revision=revision+1,
                     run_id=COALESCE(?,run_id),updated=?,detail=? WHERE id=? AND repo=? AND revision=?""",
@@ -102,11 +113,12 @@ class DurableDispatch:
     def __init__(self, api, ledger):
         self.api, self.ledger = api, ledger
 
-    def submit(self, repo, workflow, branch, sha, idem):
+    def submit(self, repo, workflow, branch, sha, idem, *, authority=None, send_guard=None):
         self.api.mutation_policy(repo,workflow,branch)
         require_sha(sha)
         repo = repo.lower()
-        row = self.ledger.create(repo,idem,workflow,branch,sha)
+        if (authority is None)!=(send_guard is None):raise GuardError("dispatch authorization binding required")
+        row = self.ledger.create(repo,idem,workflow,branch,sha,authority=authority)
         # A committed DISPATCHING state is a permanent send fence, even after a crash.
         # Only the successful CAS claimant may send. Never reset this fence.
         if row["state"] == "CREATED":
@@ -118,7 +130,7 @@ class DurableDispatch:
         ref = self.api.call("GET",self.api.base(repo)+"/git/ref/heads/"+quote(branch,safe="/"))
         if ref.get("ref") != "refs/heads/"+branch or ref.get("object",{}).get("sha") != sha:
             return self.ledger.advance(row,"BLOCKED","branch SHA mismatch")
-        row = self.ledger.advance(row,"DISPATCHING","send fence committed")
+        row = self.ledger.advance(row,"DISPATCHING","send fence committed",guard=send_guard)
         try:
             self.api.call("POST",self.api.base(repo)+"/actions/workflows/"+quote(workflow,safe="")+"/dispatches",
                           {"ref":branch,"inputs":{"eg_task_id":row["id"],"eg_expected_sha":sha}},expected=204)

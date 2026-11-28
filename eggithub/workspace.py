@@ -1,5 +1,5 @@
 """Durable owner-scoped engineering context workspace.
-Only read-context pipeline is executable here. No autonomous source edits, builds or writes.
+Read-context and operator-granted gateway scopes share the same state machine.
 Operator creates task scope; the worker cannot change repository, branch, commit or budget.
 """
 import json,re,time,uuid
@@ -22,13 +22,17 @@ class Workspaces:
                 UNIQUE(owner,repo,task))""")
             db.execute("""CREATE TABLE IF NOT EXISTS eng_event(id TEXT NOT NULL,revision INTEGER NOT NULL,state TEXT NOT NULL,at REAL NOT NULL,detail TEXT NOT NULL,PRIMARY KEY(id,revision))""")
             db.execute("""CREATE TABLE IF NOT EXISTS eng_fact(owner TEXT,repo TEXT,branch TEXT,commit_sha TEXT,id TEXT,body TEXT,digest TEXT,at REAL,PRIMARY KEY(owner,repo,branch,id))""")
-    def create(self,repo,rid,branch,commit,task,names,budget,expires):
+    def create(self,repo,rid,branch,commit,task,names,budget,expires,*,scope=None):
         if not isinstance(repo,str) or not REPO.fullmatch(repo) or type(rid)is not int or rid<=0 or not safe_branch(branch):raise GuardError("workspace target")
         require_sha(commit);identifier(task)
         if not isinstance(names,list) or not 1<=len(names)<=8 or any(not isinstance(x,str) or not 1<=len(x)<=128 for x in names):raise GuardError("workspace symbols")
         if type(budget)is not int or not 4096<=budget<=49152 or type(expires) not in (int,float) or not self.clock()<expires<=self.clock()+86400:raise GuardError("workspace authorization")
-        repo=repo.lower();spec=packed({"repository_id":rid,"branch":branch,"commit":commit,"symbols":names,"budget":budget,
-            "operations":["READ_CONTEXT"],"mandatory_tests":"FULL","authorization_expires":expires})
+        repo=repo.lower();spec={"repository_id":rid,"branch":branch,"commit":commit,"symbols":names,"budget":budget,
+            "operations":["READ_CONTEXT"],"mandatory_tests":"FULL","authorization_expires":expires}
+        if scope is not None:
+            if not isinstance(scope,dict) or set(scope)!={"mode","params","max_api_calls","catalog_sha256"}:raise GuardError("gateway scope schema")
+            spec.update(operations=[scope["mode"]],gateway=scope)
+        spec=packed(spec)
         with self.ledger.tx() as db:
             row=db.execute("SELECT * FROM eng_workspace WHERE owner=? AND repo=? AND task=?",(self.owner,repo,task)).fetchone()
             if row:
@@ -49,12 +53,14 @@ class Workspaces:
     def event(self,db,row,state,detail,**fields):
         revision=row["revision"]+1
         values={"state":state,"revision":revision,**fields}
-        db.execute("UPDATE eng_workspace SET "+",".join(k+"=?" for k in values)+" WHERE id=? AND revision=?",(*values.values(),row["id"],row["revision"]))
+        cur=db.execute("UPDATE eng_workspace SET "+",".join(k+"=?" for k in values)+" WHERE id=? AND revision=?",(*values.values(),row["id"],row["revision"]))
+        if cur.rowcount!=1:raise GuardError("workspace transition CAS")
         db.execute("INSERT INTO eng_event VALUES(?,?,?,?,?)",(row["id"],revision,state,self.clock(),detail))
         return self.row(db,row["repo"],row["id"])
-    def claim(self,repo,wid):
+    def claim(self,repo,wid,expected_revision=None):
         with self.ledger.tx() as db:
             r=self.row(db,repo,wid);now=self.clock()
+            if expected_revision is not None and (type(expected_revision)is not int or r["revision"]!=expected_revision):raise GuardError("workspace claim CAS")
             if r["state"] in TERMINAL:return None
             if r["expires"]<=now:return self.event(db,r,"BLOCKED","authorization expired",fence=r["fence"]+1,lease=0)
             if r["lease"]>now:return None
@@ -70,8 +76,9 @@ class Workspaces:
                 "ANALYZING":{"VERIFYING"},"VERIFYING":{"SUCCEEDED"}}
             if state not in allowed.get(r["state"],set())|{"FAILED","BLOCKED","PARTIAL"}:raise GuardError("workspace transition denied")
             extra={}
-            if state=="SUCCEEDED":
+            if state=="SUCCEEDED" or (state in {"PARTIAL","FAILED","BLOCKED"} and result is not None):
                 spec=json.loads(r["spec"])
+                if "gateway" in spec and (not isinstance(result,dict) or result.get("operation_status")!=state or result.get("mode")!=spec["gateway"]["mode"]):raise GuardError("gateway evidence status")
                 if not isinstance(result,dict) or result.get("commit")!=spec["commit"] or result.get("repository_id")!=spec["repository_id"] or result.get("repo")!=r["repo"] or result.get("branch")!=spec["branch"]:raise GuardError("workspace result identity")
                 if result.get("unchanged") is not False or hex64(result.get("digest"))!=sha(packed({k:v for k,v in result.items() if k not in {"digest","unchanged"}}).encode()):raise GuardError("workspace result digest")
                 body=packed(result)
@@ -90,6 +97,8 @@ class Workspaces:
             self.row(db,repo,wid)
             return [dict(x) for x in db.execute("SELECT revision,state,at,detail FROM eng_event WHERE id=? ORDER BY revision",(wid,))]
     def run(self,repo,wid,context):
+        initial=self.get(repo,wid)
+        if json.loads(initial["spec"]).get("operations")!=["READ_CONTEXT"] or "gateway" in json.loads(initial["spec"]):raise GuardError("use authorized gateway")
         r=self.claim(repo,wid)
         if r is None or r["state"] in TERMINAL:return self.get(repo,wid)
         spec=json.loads(r["spec"]);f=r["fence"]

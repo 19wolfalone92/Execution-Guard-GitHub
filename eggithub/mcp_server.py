@@ -230,6 +230,28 @@ def main():
         governor.settle(repo,reservation,{"api_calls":4,"index_segments":0,"context_bytes":len(json.dumps(result).encode())})
         return result
 
+    if os.environ.get("EG_GATEWAY_OWNER"):
+        if ledger is None:raise GuardError("gateway requires durable ledger")
+        from .gateway import Gateway,register_gateway
+        from .engineering_context import IndexCatalog
+        with open(os.environ["EG_GATEWAY_PROJECTS"],encoding="utf-8") as f:raw=json.load(f)
+        allowed={}
+        if not isinstance(raw,dict) or not 1<=len(raw)<=8:raise GuardError("gateway project registry")
+        for repo,entry in raw.items():
+            client.base(repo)
+            if not isinstance(entry,list) or len(entry)!=2 or type(entry[0])is not int:raise GuardError("gateway project identity")
+            allowed[repo.lower()]=tuple(entry)
+        catalog=IndexCatalog(os.environ["EG_INDEX_CATALOG"],os.environ["EG_INDEX_STORAGE"],os.environ["EG_INDEX_CATALOG_SHA256"],allowed)
+        artifacts={}
+        if os.environ.get("EG_GATEWAY_ARTIFACTS"):
+            with open(os.environ["EG_GATEWAY_ARTIFACTS"],encoding="utf-8") as f:registry=json.load(f)
+            if not isinstance(registry,list) or len(registry)>64:raise GuardError("artifact registry")
+            for entry in registry:
+                repo=entry["repo"].lower();client.base(repo)
+                key=(repo,int(entry["artifact_id"]))
+                if key in artifacts:raise GuardError("duplicate artifact registry entry")
+                artifacts[key]=entry
+        register_gateway(server,Gateway(client,ledger,catalog,os.environ["EG_GATEWAY_OWNER"],artifacts,governor=governor),write)
     server.run(transport="stdio")
 
 if __name__ == "__main__":

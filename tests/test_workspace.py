@@ -15,7 +15,7 @@ class Fixture:
         ix=SegmentedIndex(Ledger(self.root/"ix.db"));v=ix.build(REPO,self.git,self.head)
         self.path=self.root/("1-"+self.head+".db");b=backup(ix.ledger,self.path)
         self.record={"repo":REPO,"repository_id":1,"branch":"main","commit":self.head,"git_tree":cmd(self.git,"rev-parse",self.head+"^{tree}"),
-            "parser":ix.version,"database":self.path.name,"db_bytes":b["bytes"],"db_sha256":b["sha256"],"root_digest":v["root_digest"]}
+            "parser":ix.version,"database":self.path.name,"db_bytes":b["bytes"],"db_sha256":b["sha256"],"root_digest":v["root_digest"],"files":v["files"]}
         self.catalog_path=self.root/"catalog.json"
         self.catalog_path.write_bytes(wire({"projects":[self.record]}))
         self.digest=hashlib.sha256(self.catalog_path.read_bytes()).hexdigest()

@@ -3,7 +3,7 @@ import json,os,subprocess
 from pathlib import Path
 from eggithub.index_delta import export_delta
 from eggithub.code_index import packed,sha
-BASE="77a61e26b396e22adac27600b9a887a18de9e919"
+BASE="8c5606811e744be9162732af3ced466f51295964"
 REPO="19wolfalone92/execution-guard-github"
 def main():
     if os.environ.get("GITHUB_REPOSITORY","").lower()!=REPO:raise RuntimeError("qualification repo denied")

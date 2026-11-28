@@ -8,6 +8,7 @@ from urllib.parse import quote
 from .core import GuardError,REPO,require_sha,safe_branch
 from .code_index import packed,sha,module,MAX_FILE
 from .stored_index import StoredIndexReader
+from .segmented import SEGMENT,MAX_FILES
 from .governor import Governor
 MAX_DB=512*1024*1024
 MAX_CATALOG=128*1024
@@ -166,13 +167,20 @@ class EngineeringContext:
         if source_symbol_id is not None:hex64(source_symbol_id)
         if type(source_offset)is not int or source_offset<0 or source_offset>2*1024*1024 or (source_offset and not source_symbol_id) or (source_symbol_id and not include_source):raise GuardError("invalid source continuation")
         r=self.catalog.record(repo,branch,commit);self.api.base(repo)
-        res=self.governor.reserve(repo,uuid.uuid4().hex,"snapshot",{"api_calls":5 if include_source else 3,"index_segments":0,"context_bytes":budget},ttl=180)
+        files=r.get("files",MAX_FILES)
+        if type(files)is not int or not 0<=files<=MAX_FILES:raise GuardError("catalog file count")
+        segments=(files+SEGMENT-1)//SEGMENT
+        res=self.governor.reserve(repo,uuid.uuid4().hex,"snapshot",{"api_calls":5 if include_source else 3,"index_segments":segments,"context_bytes":budget},ttl=180)
         calls=0
         # On failure the reservation remains charged until expiry, so no free retries.
         live_identity(self.api,r);calls+=1
         check_head(self.api,r);calls+=1
         r,reader=self.catalog.load(repo,branch,commit)
+        with reader.ledger.tx() as db:
+            actual_files=reader.state(reader.key(repo,commit),db)["total"]
+        if type(actual_files)is not int or not 0<=actual_files<=files:raise GuardError("catalog file count exceeds reservation")
         result=select_context(reader,names,paths or [])
+        if result["counts"]["files"]!=actual_files:raise GuardError("context file count mismatch")
         result.update(repo=r["repo"],repository_id=r["repository_id"],branch=branch,commit=commit,
             catalog_sha256=self.catalog.digest,index_root=r["root_digest"],freshness="head verified before and after read",
             source_snippets=[],source_failures=[],evidence="operator supplied verified index; live GitHub repository and branch check")
@@ -204,5 +212,5 @@ class EngineeringContext:
         else:out={**result,"digest":digest,"unchanged":False}
         actual=len(wire(out))
         if actual>budget:raise GuardError("response budget")
-        self.governor.settle(repo,res,{"api_calls":calls,"index_segments":0,"context_bytes":actual})
+        self.governor.settle(repo,res,{"api_calls":calls,"index_segments":(actual_files+SEGMENT-1)//SEGMENT,"context_bytes":actual})
         return out
