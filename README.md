@@ -1,4 +1,4 @@
-# Execution Guard GitHub 0.3.0
+# Execution Guard GitHub 0.3.1
 
 A bounded engineering control plane for GitHub Actions, designed to complement the existing ChatGPT GitHub connector, not replace it.
 
@@ -34,3 +34,5 @@ DAG batches, content fingerprints, bounded ZIP verification (no extraction), and
 
 ## 0.3.0 local engineering executor
 The persistent DAG engine executes only bounded SHA-256, verification and dependency aggregation. It uses SQLite leases and fencing, a two-attempt recovery limit, bounded parallelism and per-repository cache. Graph payloads are persisted: do not submit secrets or private source. The cache is for deterministic computation, not reuse of CI/build qualification. The graph requires an explicit tick (execute_graph) after restart; no continuously running remote daemon is provided. Live GitHub dispatch remains separate. Read-only GitHub mode permits local computation and SQLite writes but not GitHub mutations. Context summaries do not return raw log lines; level 4 references original authorized logs. Caller-supplied log provenance is not independently authenticated. Batch REST is sequential, bounded, and adds a rate-limit preflight. It reduces MCP calls, not necessarily API calls. See docs/bootstrap-main.patch for the proposed main-only bootstrap, NOT applied; requires separate owner consent.
+
+0.3.1 adds fixed read-only GraphQL repository identity and bounded live GitHub job-log retrieval. The only redirects permitted are HTTPS GitHub Actions/blob storage hosts; GitHub credentials are never forwarded. No arbitrary GraphQL or URL inputs. Live experiments compare actual REST calls and real logs and test persistent cache using source checksums. Cache overhead may outweigh savings for cheap work.

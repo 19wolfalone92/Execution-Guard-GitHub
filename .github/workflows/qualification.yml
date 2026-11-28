@@ -28,7 +28,7 @@ jobs:
           - group: core
             modules: tests.test_core
           - group: durable
-            modules: tests.test_durable tests.test_resources tests.test_v03
+            modules: tests.test_durable tests.test_resources tests.test_v03 tests.test_live_helpers
     steps:
       - name: Validate requested SHA
         if: github.event_name == 'workflow_dispatch'
@@ -69,6 +69,10 @@ jobs:
       - run: python3 -m tests.smoke_live
         env:
           EG_GITHUB_TOKEN: ${{ github.token }}
+      - run: python3 -m tests.experiments
+      - run: python3 -m tests.live_experiments
+        env:
+          EG_GITHUB_TOKEN: ${{ github.token }}
       - name: Package exact source and verify archive
         run: |
           git archive --format=zip --output=evidence/source.zip HEAD
@@ -83,7 +87,7 @@ jobs:
           Path("evidence/source-manifest.json").write_text(json.dumps(result,indent=2)+"\n")
           print("SOURCE_MANIFEST="+json.dumps(result,separators=(",",":")))
           PY
-          (cd evidence && sha256sum benchmark.json source.zip source-manifest.json > SHA256SUMS)
+          (cd evidence && sha256sum *.json *.csv source.zip > SHA256SUMS)
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: qualification-evidence

@@ -9,6 +9,8 @@ from .resources import ResourceMeter
 from .scheduler import Scheduler
 from .context import summarize
 from .batch import batch_read
+from .graphql import repository_identity
+from .logs import fetch_job_log
 from .engines import dag_batches, fingerprint, diagnose
 from mcp.types import ToolAnnotations
 
@@ -156,6 +158,18 @@ def main():
     @server.tool(annotations=read_only)
     def batch_read_runs(repo: str, items: list[dict]) -> dict:
         return batch_read(client,repo,items)
+
+    @server.tool(annotations=read_only)
+    def get_repository_identity(repo: str) -> dict:
+        return repository_identity(client,repo)
+
+    @server.tool(annotations=read_only)
+    def summarize_job_log(repo: str, run_id: int, job_id: int, level: int=1, offset: int=0, limit: int=20) -> dict:
+        run=client.run(repo,run_id)
+        log=fetch_job_log(client,repo,run_id,job_id)
+        result=summarize(repo.lower(),run["head_sha"],run_id,job_id,log,level,offset,limit)
+        result["source"]["provenance"]="GitHub API run/job association and downloaded log; no attestation"
+        return result
 
     server.run(transport="stdio")
 

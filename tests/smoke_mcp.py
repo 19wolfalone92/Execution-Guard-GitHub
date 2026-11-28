@@ -22,7 +22,7 @@ async def protocol(root,tmp):
             tools = {t.name for t in (await session.list_tools()).tools}
             assert tools == {"list_runs","get_run","list_jobs","list_artifacts","get_rate_limit",
                              "dispatch_workflow","cancel_run","rerun_failed_jobs","get_task","reconcile_task","task_history",
-                             "list_workflows","list_runners","list_caches","plan_dag","build_fingerprint","diagnose_log","reconcile_mutation","get_mutation","get_resource_usage","create_graph","execute_graph","get_graph","cancel_graph","get_cache_stats","summarize_log","batch_read_runs"}, tools
+                             "list_workflows","list_runners","list_caches","plan_dag","build_fingerprint","diagnose_log","reconcile_mutation","get_mutation","get_resource_usage","create_graph","execute_graph","get_graph","cancel_graph","get_cache_stats","summarize_log","batch_read_runs","get_repository_identity","summarize_job_log"}, tools
             denied = await session.call_tool("list_runs", {"repo":"unauthorized/repository"})
             assert denied.isError, denied
             readonly = await session.call_tool("dispatch_workflow", {
@@ -56,7 +56,7 @@ async def protocol(root,tmp):
             assert diag["warnings"]==1
             denied_batch=await session.call_tool("batch_read_runs",{"repo":"other/project","items":[{"kind":"run","run_id":1}]})
             assert denied_batch.isError
-            print("MCP_DISCOVERY=27; local new tools success=6; batch isolation denial=1; original negatives=2; resource call=1")
+            print("MCP_DISCOVERY=29; local new tools success=6; batch isolation denial=1; original negatives=2; resource call=1")
 
 if __name__ == "__main__":
     asyncio.run(asyncio.wait_for(main(), timeout=30))
