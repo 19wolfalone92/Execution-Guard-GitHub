@@ -81,6 +81,8 @@ async def run(root,tmp):
         await ok("search_symbols",{**ix,"name":"CodeIndex.build"},lambda x:x["total"]==1)
         await ok("extract_symbol",{**ix,"path":"eggithub/code_index.py","name":"CodeIndex.build"},lambda x:"def build(" in x["source"])
         await ok("analyze_impact",{**common,"base_sha":head,"target_sha":head},lambda x:x["required_mode"]=="FULL")
+        snapshot=await ok("get_project_snapshot",{**common,"branch":"main","expected_sha":SHA},lambda x:x["commit"]==SHA)
+        await ok("get_project_snapshot",{**common,"branch":"main","expected_sha":SHA,"previous_digest":snapshot["digest"]},lambda x:x["same_snapshot"] is True)
         assert set(rows)==set(tools)
         for name,t in tools.items():
             properties=t.inputSchema.get("properties",{})
@@ -90,7 +92,7 @@ async def run(root,tmp):
                 await bad(name,{"repo":"other/project"})
             elif name=="plan_dag":await bad(name,{"graph":{"a":["a"]}})
             elif name=="diagnose_log":await bad(name,{"log":"x"*262145})
-        assert len(rows)==34
+        assert len(rows)==35
         return rows
 async def main():
     root=Path(__file__).resolve().parents[1]

@@ -1,6 +1,7 @@
 """Local stdio adapter; hosting and remote OAuth are separate qualification gates."""
 import json
 import os
+import uuid
 from mcp.server.fastmcp import FastMCP
 from .core import GitHub, GuardError
 from .durable import Ledger, DurableDispatch
@@ -9,6 +10,8 @@ from .resources import ResourceMeter
 from .scheduler import Scheduler
 from .code_index import CodeIndex
 from .segmented import SegmentedIndex
+from .governor import Governor
+from .project_snapshot import ProjectSnapshots
 from .context import summarize
 from .batch import batch_read
 from .graphql import repository_identity
@@ -23,6 +26,8 @@ def main():
     with open(os.environ["EG_GITHUB_CONFIG"], encoding="utf-8") as file:
         client = GitHub(os.environ["EG_GITHUB_TOKEN"], json.load(file), meter)
     server = FastMCP("Execution Guard GitHub")
+    governor = Governor(ledger) if ledger else None
+    snapshots = ProjectSnapshots(client,ledger) if ledger else None
     durable = DurableDispatch(client, ledger) if ledger else None
     mutations = RunMutations(client,durable.ledger) if durable else None
     scheduler = Scheduler(durable.ledger) if durable else None
@@ -192,7 +197,13 @@ def main():
 
     @server.tool(annotations=write)
     def index_commit(repo: str, expected_sha: str) -> dict:
-        return index.build(code_scope(repo),index_root,expected_sha) if index is not None else {"status":"BLOCKED","reason":"index disabled"}
+        namespace=code_scope(repo)
+        if isinstance(index,SegmentedIndex):
+            reservation=governor.reserve(namespace,uuid.uuid4().hex,"index",{"api_calls":0,"index_segments":313,"context_bytes":65536},ttl=600)
+            result=index.build(namespace,index_root,expected_sha)
+            governor.settle(namespace,reservation,{"api_calls":0,"index_segments":result["processed_segments"]+result["resumed_segments"],"context_bytes":len(json.dumps(result).encode())})
+            return result
+        return index.build(namespace,index_root,expected_sha)
 
     @server.tool(annotations=read_only)
     def search_symbols(repo: str, expected_sha: str, name: str, offset: int=0, limit: int=20) -> dict:
@@ -208,6 +219,16 @@ def main():
     def analyze_impact(repo: str, base_sha: str, target_sha: str) -> dict:
         namespace=code_scope(repo)
         return index.impact(namespace,base_sha,target_sha)
+
+    @server.tool(annotations=read_only)
+    def get_project_snapshot(repo: str, branch: str, expected_sha: str, previous_digest: str|None=None) -> dict:
+        """Read current allowed repository branch twice, collect bounded identity/CI observations, return full or delta. Local persistence only."""
+        client.base(repo)
+        if snapshots is None:raise GuardError("persistent snapshots disabled")
+        reservation=governor.reserve(repo,uuid.uuid4().hex,"snapshot",{"api_calls":4,"index_segments":0,"context_bytes":65536})
+        result=snapshots.collect(repo,branch,expected_sha,previous_digest)
+        governor.settle(repo,reservation,{"api_calls":4,"index_segments":0,"context_bytes":len(json.dumps(result).encode())})
+        return result
 
     server.run(transport="stdio")
 

@@ -23,7 +23,7 @@ async def protocol(root,tmp):
             tools = {t.name for t in (await session.list_tools()).tools}
             assert tools == {"list_runs","get_run","list_jobs","list_artifacts","get_rate_limit",
                              "dispatch_workflow","cancel_run","rerun_failed_jobs","get_task","reconcile_task","task_history",
-                             "list_workflows","list_runners","list_caches","plan_dag","build_fingerprint","diagnose_log","reconcile_mutation","get_mutation","get_resource_usage","create_graph","execute_graph","get_graph","cancel_graph","get_cache_stats","summarize_log","batch_read_runs","get_repository_identity","summarize_job_log","get_persistent_usage","index_commit","search_symbols","extract_symbol","analyze_impact"}, tools
+                             "list_workflows","list_runners","list_caches","plan_dag","build_fingerprint","diagnose_log","reconcile_mutation","get_mutation","get_resource_usage","create_graph","execute_graph","get_graph","cancel_graph","get_cache_stats","summarize_log","batch_read_runs","get_repository_identity","summarize_job_log","get_persistent_usage","index_commit","search_symbols","extract_symbol","analyze_impact","get_project_snapshot"}, tools
             denied = await session.call_tool("list_runs", {"repo":"unauthorized/repository"})
             assert denied.isError, denied
             readonly = await session.call_tool("dispatch_workflow", {
@@ -69,7 +69,7 @@ async def protocol(root,tmp):
             assert impact["changed"]==[] and impact["required_mode"]=="FULL"
             bad=await session.call_tool("search_symbols",{"repo":"other/project","expected_sha":head,"name":"build"})
             assert bad.isError
-            print("MCP_DISCOVERY=34; code index positive=4; code isolation negative=1; local new tools success=7; batch isolation denial=1; original negatives=2; resource call=1")
+            print("MCP_DISCOVERY=35; code index positive=4; code isolation negative=1; local new tools success=7; batch isolation denial=1; original negatives=2; resource call=1")
 
 if __name__ == "__main__":
     asyncio.run(asyncio.wait_for(main(), timeout=90))
