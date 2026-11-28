@@ -13,7 +13,7 @@ A bounded engineering control plane for GitHub Actions, designed to complement t
 Python 3.11+:
 ```sh
 python -m unittest discover -s tests -v
-python -m pip install 'mcp>=1.12,<2'
+python -m pip install -r requirements-mcp.txt
 # Supply EG_GITHUB_TOKEN via a secure environment, never a command-line literal.
 # Copy config.example.json to a private config location; set EG_GITHUB_CONFIG.
 python -m eggithub.mcp_server
@@ -21,6 +21,6 @@ python -m eggithub.mcp_server
 Use a fine-grained credential scoped to selected repositories with Actions read for inspection, Actions write only for approved mutations. The default configuration is read-only. No credentials in public repositories, logs, checkpoints or artifacts.
 
 ## Operational constraints
-Dispatch reports API acceptance, not completion. Query runs and verify the actual head SHA and conclusion separately. Branch refs are mutable: this version does not guarantee a pinned dispatch SHA. No automatic retries of writes, no automatic merge, no release publication, no arbitrary shell commands. Rate limits are reported, not bypassed. Artifact metadata is not proof of artifact integrity. No remote MCP deployment or live authorization has been qualified.
+Dispatch reports API acceptance, not completion. Query runs and verify the actual head SHA and conclusion separately. Every mutation requires an expected full commit SHA; dispatch preflights the branch head, but branch refs are mutable and the REST API does not provide an atomic compare-and-dispatch. Verify the resulting run head before accepting evidence. Cancel and rerun also require same-repository push or workflow_dispatch provenance, never fork or PR runs. No automatic retries of writes, no automatic merge, no release publication, no arbitrary shell commands. Rate limits are reported, not bypassed. Artifact metadata is not proof of artifact integrity. No remote MCP deployment or live authorization has been qualified.
 
-CI runs unprivileged tests on pull requests. Public source remains public during development by owner instruction; production credentials and private project material must remain external.
+CI runs isolated unit tests, a local MCP protocol smoke test and a live read-only API smoke test on pull requests. The live test uses only the ephemeral repository-scoped GITHUB_TOKEN with contents/actions read permissions. Public source remains public during development by owner instruction; production credentials and private project material must remain external.

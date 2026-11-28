@@ -30,19 +30,19 @@ def main():
         return client.rate_limit()
 
     @server.tool()
-    def dispatch_workflow(repo: str, workflow: str, branch: str) -> dict:
+    def dispatch_workflow(repo: str, workflow: str, branch: str, expected_sha: str) -> dict:
         """Dispatch an allowlisted workflow only after explicit user authorization."""
-        return client.dispatch(repo, workflow, branch)
+        return client.dispatch(repo, workflow, branch, expected_sha)
 
     @server.tool()
-    def cancel_run(repo: str, run_id: int) -> dict:
+    def cancel_run(repo: str, run_id: int, expected_sha: str) -> dict:
         """Cancel an allowlisted run only after explicit user authorization."""
-        return client.mutate_run(repo, run_id, "cancel")
+        return client.mutate_run(repo, run_id, "cancel", expected_sha)
 
     @server.tool()
-    def rerun_failed_jobs(repo: str, run_id: int) -> dict:
+    def rerun_failed_jobs(repo: str, run_id: int, expected_sha: str) -> dict:
         """Rerun failed jobs only after explicit user authorization."""
-        return client.mutate_run(repo, run_id, "rerun-failed-jobs")
+        return client.mutate_run(repo, run_id, "rerun-failed-jobs", expected_sha)
 
     server.run(transport="stdio")
 

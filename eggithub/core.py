@@ -2,7 +2,7 @@
 import json
 import re
 from urllib.parse import quote, urlencode
-from urllib.request import Request, urlopen, HTTPRedirectHandler, build_opener
+from urllib.request import Request, HTTPRedirectHandler, build_opener
 from urllib.error import HTTPError, URLError
 
 class GuardError(RuntimeError):
@@ -10,6 +10,7 @@ class GuardError(RuntimeError):
 
 REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*")
 WORKFLOW = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml")
+SHA = re.compile(r"[0-9a-f]{40}")
 MAX_BODY = 4 * 1024 * 1024
 
 class NoRedirect(HTTPRedirectHandler):
@@ -38,6 +39,11 @@ def positive_id(value):
     if type(value) is not int or not 1 <= value <= 2**63 - 1:
         raise GuardError("invalid run ID")
     return str(value)
+
+def require_sha(value):
+    if not isinstance(value, str) or not SHA.fullmatch(value):
+        raise GuardError("expected full commit SHA")
+    return value
 
 def safe_branch(value):
     return (isinstance(value, str) and 0 < len(value) <= 150
@@ -72,7 +78,7 @@ class GitHub:
                 raise GuardError("invalid repository policy")
             workflows = {}
             for workflow, branches in policy["workflows"].items():
-                if not WORKFLOW.fullmatch(workflow) or not isinstance(branches, list) or not branches or not all(safe_branch(b) for b in branches):
+                if not isinstance(workflow, str) or not WORKFLOW.fullmatch(workflow) or not isinstance(branches, list) or not branches or not all(safe_branch(b) for b in branches):
                     raise GuardError("invalid workflow policy")
                 workflows[workflow] = frozenset(branches)
             if repo.lower() in self.repos:
@@ -105,7 +111,11 @@ class GitHub:
         return self.page(repo, "/actions/runs", "workflow_runs", RUN_FIELDS, page, limit)
 
     def run(self, repo, run_id):
-        return select(self.call("GET", self.base(repo) + "/actions/runs/" + positive_id(run_id)), RUN_FIELDS)
+        raw = self.call("GET", self.base(repo) + "/actions/runs/" + positive_id(run_id))
+        result = select(raw, RUN_FIELDS + ("event",))
+        source = raw.get("head_repository")
+        result["head_repository"] = source.get("full_name") if isinstance(source, dict) else None
+        return result
 
     def jobs(self, repo, run_id, page=1, limit=20):
         return self.page(repo, "/actions/runs/" + positive_id(run_id) + "/jobs", "jobs",
@@ -130,19 +140,29 @@ class GitHub:
         if branch not in self.repos[repo.lower()].get(workflow, ()):
             raise GuardError("workflow or branch denied")
 
-    def dispatch(self, repo, workflow, branch):
+    def dispatch(self, repo, workflow, branch, expected_sha):
         self.mutation_policy(repo, workflow, branch)
+        require_sha(expected_sha)
+        ref = self.call("GET", self.base(repo) + "/git/ref/heads/" + quote(branch, safe="/"))
+        if not isinstance(ref, dict) or ref.get("ref") != "refs/heads/" + branch or not isinstance(ref.get("object"), dict) or ref["object"].get("sha") != expected_sha:
+            raise GuardError("branch SHA changed or unavailable")
         self.call("POST", self.base(repo) + "/actions/workflows/" + quote(workflow, safe="") + "/dispatches",
                   {"ref": branch}, expected=204)
-        return {"accepted": True, "completion_verified": False}
+        return {"accepted": True, "completion_verified": False, "expected_sha": expected_sha, "atomic_ref_pin": False}
 
-    def mutate_run(self, repo, run_id, operation):
+    def mutate_run(self, repo, run_id, operation, expected_sha):
         self.base(repo)
         if not self.allow_mutations:
             raise GuardError("mutations disabled")
         if operation not in ("cancel", "rerun-failed-jobs"):
             raise GuardError("operation denied")
+        require_sha(expected_sha)
         run = self.run(repo, run_id)
+        source = run.get("head_repository")
+        if (not isinstance(source, str) or source.lower() != repo.lower()
+                or run.get("event") not in ("push", "workflow_dispatch")
+                or run.get("head_sha") != expected_sha):
+            raise GuardError("run provenance or commit denied")
         path = run.get("path")
         # GitHub path is .github/workflows/name.yml, sometimes with @ref.
         prefix = ".github/workflows/"

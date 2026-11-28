@@ -2,6 +2,9 @@ import unittest
 from eggithub.core import GitHub, GuardError
 
 REPO = "owner/project"
+SHA = "a" * 40
+REF = {"ref":"refs/heads/main", "object":{"sha":SHA}}
+PROVENANCE = {"head_repository":{"full_name":REPO}, "event":"workflow_dispatch", "head_sha":SHA}
 CFG = {"repositories": {REPO: {"workflows": {"ci.yml": ["main"]}}}, "allow_mutations": True}
 
 class Fake:
@@ -39,20 +42,20 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(self.fake.calls[0][1], "/repos/owner/project/actions/runs?page=1&per_page=20")
 
     def test_dispatch(self):
-        self.fake.responses = [(204,{})]
-        result = self.api.dispatch(REPO,"ci.yml","main")
-        self.assertEqual(result, {"accepted":True,"completion_verified":False})
-        self.assertEqual(self.fake.calls, [("POST","/repos/owner/project/actions/workflows/ci.yml/dispatches",{"ref":"main"})])
+        self.fake.responses = [(200,REF),(204,{})]
+        result = self.api.dispatch(REPO,"ci.yml","main",SHA)
+        self.assertEqual(result, {"accepted":True,"completion_verified":False,"expected_sha":SHA,"atomic_ref_pin":False})
+        self.assertEqual(self.fake.calls, [("GET","/repos/owner/project/git/ref/heads/main",None),("POST","/repos/owner/project/actions/workflows/ci.yml/dispatches",{"ref":"main"})])
 
     def test_readonly(self):
         api = GitHub("test-token", {**CFG,"allow_mutations":False}, self.fake)
-        self.denied(api.dispatch,REPO,"ci.yml","main")
-        self.denied(api.mutate_run,REPO,1,"cancel")
+        self.denied(api.dispatch,REPO,"ci.yml","main",SHA)
+        self.denied(api.mutate_run,REPO,1,"cancel",SHA)
         self.assertEqual(self.fake.calls, [])
 
     def test_denied_dispatch(self):
         for workflow, branch in [("other.yml","main"), ("ci.yml","dev"), ("../ci.yml","main"), ("ci.yml","main?x=1")]:
-            self.denied(self.api.dispatch,REPO,workflow,branch)
+            self.denied(self.api.dispatch,REPO,workflow,branch,SHA)
         self.assertEqual(self.fake.calls, [])
 
     def test_bad_ids(self):
@@ -61,28 +64,45 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(self.fake.calls, [])
 
     def test_cancel(self):
-        self.fake.responses = [(200,{"path":".github/workflows/ci.yml","head_branch":"main","status":"in_progress"}),(202,{})]
-        self.assertTrue(self.api.mutate_run(REPO,8,"cancel")["accepted"])
+        self.fake.responses = [(200,{**PROVENANCE,"path":".github/workflows/ci.yml","head_branch":"main","status":"in_progress"}),(202,{})]
+        self.assertTrue(self.api.mutate_run(REPO,8,"cancel",SHA)["accepted"])
         self.assertEqual(self.fake.calls[-1],("POST","/repos/owner/project/actions/runs/8/cancel",None))
 
     def test_wrong_workflow_run(self):
-        self.fake.responses = [(200,{"path":".github/workflows/other.yml","head_branch":"main","status":"in_progress"})]
-        self.denied(self.api.mutate_run,REPO,8,"cancel")
+        self.fake.responses = [(200,{**PROVENANCE,"path":".github/workflows/other.yml","head_branch":"main","status":"in_progress"})]
+        self.denied(self.api.mutate_run,REPO,8,"cancel",SHA)
         self.assertEqual(len(self.fake.calls),1)
 
     def test_completed_cancel(self):
-        self.fake.responses = [(200,{"path":".github/workflows/ci.yml","head_branch":"main","status":"completed"})]
-        self.denied(self.api.mutate_run,REPO,8,"cancel")
+        self.fake.responses = [(200,{**PROVENANCE,"path":".github/workflows/ci.yml","head_branch":"main","status":"completed"})]
+        self.denied(self.api.mutate_run,REPO,8,"cancel",SHA)
         self.assertEqual(len(self.fake.calls),1)
 
     def test_rerun(self):
-        self.fake.responses = [(200,{"path":".github/workflows/ci.yml","head_branch":"main","status":"completed","conclusion":"failure"}),(201,{})]
-        self.assertTrue(self.api.mutate_run(REPO,8,"rerun-failed-jobs")["accepted"])
+        self.fake.responses = [(200,{**PROVENANCE,"path":".github/workflows/ci.yml","head_branch":"main","status":"completed","conclusion":"failure"}),(201,{})]
+        self.assertTrue(self.api.mutate_run(REPO,8,"rerun-failed-jobs",SHA)["accepted"])
 
     def test_no_retry_write(self):
-        self.fake.responses = [(403,{})]
-        self.denied(self.api.dispatch,REPO,"ci.yml","main")
+        self.fake.responses = [(200,REF),(403,{})]
+        self.denied(self.api.dispatch,REPO,"ci.yml","main",SHA)
+        self.assertEqual(len(self.fake.calls),2)
+
+    def test_dispatch_sha_mismatch(self):
+        self.fake.responses = [(200,REF)]
+        self.denied(self.api.dispatch,REPO,"ci.yml","main","b"*40)
         self.assertEqual(len(self.fake.calls),1)
+
+    def test_dispatch_invalid_sha(self):
+        self.denied(self.api.dispatch,REPO,"ci.yml","main","a")
+        self.assertEqual(self.fake.calls,[])
+
+    def test_untrusted_run_provenance(self):
+        for overrides in [{"head_repository":{"full_name":"other/project"}},{"event":"pull_request"},{"head_sha":"b"*40},{"head_repository":None}]:
+            with self.subTest(overrides=overrides):
+                self.fake.calls.clear()
+                self.fake.responses = [(200,{**PROVENANCE,"path":".github/workflows/ci.yml","head_branch":"main","status":"in_progress",**overrides})]
+                self.denied(self.api.mutate_run,REPO,8,"cancel",SHA)
+                self.assertEqual(len(self.fake.calls),1)
 
     def test_jobs_artifacts(self):
         self.fake.responses = [(200,{"jobs":[{"id":2,"name":"test"}],"total_count":1}),
