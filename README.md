@@ -1,4 +1,4 @@
-# Execution Guard GitHub 0.2.1
+# Execution Guard GitHub 0.3.0
 
 A bounded engineering control plane for GitHub Actions, designed to complement the existing ChatGPT GitHub connector, not replace it.
 
@@ -31,3 +31,6 @@ Set EG_GITHUB_DB to a persistent, access-controlled SQLite file outside the repo
 DAG batches, content fingerprints, bounded ZIP verification (no extraction), and log classification are building blocks, not yet a distributed scheduler, cache service or artifact downloader. Diagnostic categories are hypotheses, never verified causes. See docs/capabilities.md.
 
 0.2.1: process-local resource counters, independent two-way CI matrix, real sequential/parallel unit benchmark, exact-head source archive and manifest. Resource counters are not billed minutes or durable aggregate accounting. The benchmark is a single measurement and does not prove savings on other workloads.
+
+## 0.3.0 local engineering executor
+The persistent DAG engine executes only bounded SHA-256, verification and dependency aggregation. It uses SQLite leases and fencing, a two-attempt recovery limit, bounded parallelism and per-repository cache. Graph payloads are persisted: do not submit secrets or private source. The cache is for deterministic computation, not reuse of CI/build qualification. The graph requires an explicit tick (execute_graph) after restart; no continuously running remote daemon is provided. Live GitHub dispatch remains separate. Read-only GitHub mode permits local computation and SQLite writes but not GitHub mutations. Context summaries do not return raw log lines; level 4 references original authorized logs. Caller-supplied log provenance is not independently authenticated. Batch REST is sequential, bounded, and adds a rate-limit preflight. It reduces MCP calls, not necessarily API calls. See docs/bootstrap-main.patch for the proposed main-only bootstrap, NOT applied; requires separate owner consent.

@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-GROUPS=(("tests.test_core",),("tests.test_durable","tests.test_resources"))
+GROUPS=(("tests.test_core",),("tests.test_durable","tests.test_resources","tests.test_v03"))
 
 def run_group(group):
     start=time.perf_counter()

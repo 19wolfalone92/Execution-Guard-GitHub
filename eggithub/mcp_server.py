@@ -6,6 +6,9 @@ from .core import GitHub, GuardError
 from .durable import Ledger, DurableDispatch
 from .run_mutations import RunMutations
 from .resources import ResourceMeter
+from .scheduler import Scheduler
+from .context import summarize
+from .batch import batch_read
 from .engines import dag_batches, fingerprint, diagnose
 from mcp.types import ToolAnnotations
 
@@ -17,6 +20,7 @@ def main():
     db_path = os.environ.get("EG_GITHUB_DB")
     durable = DurableDispatch(client, Ledger(db_path)) if db_path else None
     mutations = RunMutations(client,durable.ledger) if durable else None
+    scheduler = Scheduler(durable.ledger) if durable else None
     if client.allow_mutations and durable is None:
         raise GuardError("write mode requires EG_GITHUB_DB")
     read_only = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True)
@@ -116,6 +120,42 @@ def main():
     @server.tool(annotations=read_only)
     def get_resource_usage() -> dict:
         return meter.snapshot()
+
+    def local(repo):
+        client.base(repo)
+        if scheduler is None: raise GuardError("persistent local scheduler disabled")
+        return repo.lower()
+
+    @server.tool(annotations=write)
+    def create_graph(repo: str, expected_sha: str, idempotency_key: str, nodes: dict, parallelism: int=2) -> dict:
+        """Create bounded local deterministic work; input text is persisted, never submit secrets."""
+        namespace=local(repo)
+        return {"graph_id":scheduler.create(namespace,expected_sha,idempotency_key,nodes,parallelism)}
+
+    @server.tool(annotations=write)
+    def execute_graph(repo: str, graph_id: str) -> dict:
+        return scheduler.tick(local(repo),graph_id)
+
+    @server.tool(annotations=read_only)
+    def get_graph(repo: str, graph_id: str) -> dict:
+        return scheduler.status(local(repo),graph_id)
+
+    @server.tool(annotations=write)
+    def cancel_graph(repo: str, graph_id: str) -> dict:
+        return scheduler.cancel(local(repo),graph_id)
+
+    @server.tool(annotations=read_only)
+    def get_cache_stats(repo: str) -> dict:
+        return scheduler.cache.stats(local(repo))
+
+    @server.tool(annotations=read_only)
+    def summarize_log(repo: str, expected_sha: str, run_id: int, job_id: int, log: str, level: int=1, offset: int=0, limit: int=20) -> dict:
+        client.base(repo)
+        return summarize(repo.lower(),expected_sha,run_id,job_id,log,level,offset,limit)
+
+    @server.tool(annotations=read_only)
+    def batch_read_runs(repo: str, items: list[dict]) -> dict:
+        return batch_read(client,repo,items)
 
     server.run(transport="stdio")
 

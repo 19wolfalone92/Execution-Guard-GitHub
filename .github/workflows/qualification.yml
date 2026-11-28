@@ -28,7 +28,7 @@ jobs:
           - group: core
             modules: tests.test_core
           - group: durable
-            modules: tests.test_durable tests.test_resources
+            modules: tests.test_durable tests.test_resources tests.test_v03
     steps:
       - name: Validate requested SHA
         if: github.event_name == 'workflow_dispatch'
@@ -37,7 +37,7 @@ jobs:
           TASK_ID: ${{ inputs.eg_task_id }}
         run: |
           [[ "$TASK_ID" =~ ^[0-9a-f-]{36}$ && "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -57,7 +57,7 @@ jobs:
           TASK_ID: ${{ inputs.eg_task_id }}
         run: |
           [[ "$TASK_ID" =~ ^[0-9a-f-]{36}$ && "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -84,7 +84,7 @@ jobs:
           print("SOURCE_MANIFEST="+json.dumps(result,separators=(",",":")))
           PY
           (cd evidence && sha256sum benchmark.json source.zip source-manifest.json > SHA256SUMS)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: qualification-evidence
           path: evidence/

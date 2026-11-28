@@ -1,0 +1,45 @@
+diff --git a/.github/workflows/eg-bootstrap.yml b/.github/workflows/eg-bootstrap.yml
+new file mode 100644
+--- /dev/null
++++ b/.github/workflows/eg-bootstrap.yml
+@@ -0,0 +1,40 @@
++name: EG controlled qualification bootstrap
++run-name: eg:${{ inputs.eg_task_id }}
++on:
++  workflow_dispatch:
++    inputs:
++      eg_task_id:
++        required: true
++        type: string
++      eg_expected_sha:
++        required: true
++        type: string
++      mode:
++        type: choice
++        options: [success, fail_first_attempt, cancellable]
++        default: success
++permissions: {}
++concurrency:
++  group: eg-bootstrap-${{ inputs.eg_task_id }}
++  cancel-in-progress: false
++jobs:
++  qualification:
++    runs-on: ubuntu-latest
++    timeout-minutes: 3
++    steps:
++      - name: Validate inputs and execute fixed probe
++        env:
++          TASK: ${{ inputs.eg_task_id }}
++          EXPECTED: ${{ inputs.eg_expected_sha }}
++          MODE: ${{ inputs.mode }}
++        run: |
++          set -eu
++          [[ "$TASK" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
++          [[ "$EXPECTED" =~ ^[0-9a-f]{40}$ && "$EXPECTED" == "$GITHUB_SHA" ]]
++          case "$MODE" in
++            success) ;;
++            fail_first_attempt) [[ "$GITHUB_RUN_ATTEMPT" -gt 1 ]] ;;
++            cancellable) sleep 60 ;;
++            *) exit 2 ;;
++          esac
++          printf '{"task_id":"%s","sha":"%s","run_id":"%s","attempt":"%s","status":"success"}\n' "$TASK" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
