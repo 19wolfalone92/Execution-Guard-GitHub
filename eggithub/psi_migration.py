@@ -9,7 +9,7 @@ from .code_index import packed, sha
 from .segmented import SEGMENT, MAX_DISK
 # Explicit per-file bound for richer PSI metadata; general Tree-sitter AST limit unchanged.
 PSI_MAX_BODY=4*1024*1024
-from .state_backup import restore, digest_file, check
+from .state_backup import restore, digest_file, check, derived_record
 from .stored_index import StoredIndexReader
 from .durable import Ledger
 
@@ -91,4 +91,4 @@ def migrate(record, source, destination, parser, read_blob, paths):
         if digest_file(source)!=record['db_sha256']:raise GuardError('original database changed')
         with open(candidate,'rb') as f:os.fsync(f.fileno())
         os.link(candidate,dest)
-    return {**record,'schema':2,'parser':version,'database':dest.name,'db_bytes':dest.stat().st_size,'db_sha256':digest,'root_digest':root,'files':summary['files'],'parsed':summary['parsed'],'symbols':summary['symbols'],'parse_errors':summary['parse_errors'],'migration':{'schema':1,'previous_parser':old,'reparsed':changed,'reused':reused,'history':history,'seconds':time.monotonic()-start},'scope':'PSI syntax for selected files; other ASTs reused; semantic bindings unresolved'}
+    return {**derived_record(record),'schema':2,'parser':version,'database':dest.name,'db_bytes':dest.stat().st_size,'db_sha256':digest,'root_digest':root,'files':summary['files'],'parsed':summary['parsed'],'symbols':summary['symbols'],'parse_errors':summary['parse_errors'],'migration':{'schema':1,'previous_parser':old,'reparsed':changed,'reused':reused,'history':history,'seconds':time.monotonic()-start},'scope':'PSI syntax for selected files; other ASTs reused; semantic bindings unresolved'}

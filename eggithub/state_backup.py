@@ -4,6 +4,19 @@ No MCP path or arbitrary filesystem access. State may contain private engineerin
 import hashlib,os,sqlite3,tempfile
 from pathlib import Path
 from .core import GuardError
+def derived_record(record):
+    """Retain identity without relabelling old transport or HEAD observations.
+
+    A new database digest does not authenticate a previous encrypted archive.
+    The caller supplies new snapshot fields; the original catalog stays intact.
+    """
+    stale={'ciphertext','ciphertext_bytes','ciphertext_sha256','recipient_sha256',
+           'observed_head','head_check_date','snapshot_verified_at','final_ref_check','scope'}
+    result={k:v for k,v in record.items() if k not in stale}
+    transport={k:record[k] for k in stale if k in record and k.startswith(('ciphertext','recipient'))}
+    if transport:
+        result['historical_transport_metadata']={'values':transport,'scope':'retained historical metadata; not authenticated for this derived database'}
+    return result
 def digest_file(path):
     h=hashlib.sha256()
     with open(path,"rb") as f:

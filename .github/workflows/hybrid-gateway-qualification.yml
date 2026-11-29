@@ -10,7 +10,7 @@ concurrency:
 jobs:
   qualify:
     if: github.repository_id == '1475561872' && github.ref == 'refs/heads/qualification/hybrid-mcp-094-20261129'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 8
     permissions:
       contents: read
@@ -51,9 +51,16 @@ jobs:
           Path('evidence/build-binding.json').write_text(json.dumps(data,indent=2))
           PY
       - name: Official source artifact attestation
+        id: source_attestation
         uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661
         with:
           subject-path: evidence/eg-github-source.zip
+      - name: Retain official Sigstore verification bundle
+        env:
+          BUNDLE_PATH: ${{ steps.source_attestation.outputs.bundle-path }}
+        run: |
+          test -f "$BUNDLE_PATH"
+          cp "$BUNDLE_PATH" evidence/source-attestation.jsonl
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: hybrid-gateway-qualified-source

@@ -8,7 +8,7 @@ from pathlib import Path
 from .core import GuardError,require_sha,REPO
 from .code_index import packed,sha,parse,MAX_FILE,git,VERSION
 from .segmented import tree_batches,read_blobs,SEGMENT,MAX_BODY,MAX_FILES,MAX_DISK
-from .state_backup import restore,digest_file
+from .state_backup import restore,digest_file,derived_record
 from .stored_index import StoredIndexReader
 from .engineering_context import hex64,path_ok
 from .durable import Ledger
@@ -174,7 +174,7 @@ def apply_delta(base_db,record,delta_path,expected_delta_sha,expected_commit,exp
             sql.execute("UPDATE seg_snap SET state='READY',total=?,root_digest=? WHERE repo=? AND sha=? AND version=?",(len(entries),root,*key))
         h=digest_file(dest);updated=StoredIndexReader(dest,repo,expected_commit,version,h)
         summary=updated.summary(repo,expected_commit)
-        return {**record,"commit":expected_commit,"git_tree":expected_tree,"database":dest.name,"db_bytes":dest.stat().st_size,"db_sha256":h,
+        return {**derived_record(record),"commit":expected_commit,"git_tree":expected_tree,"database":dest.name,"db_bytes":dest.stat().st_size,"db_sha256":h,
             "root_digest":root,"files":summary["files"],"parsed":summary["parsed"],"symbols":summary["symbols"],"parse_errors":summary["parse_errors"],
             "delta_sha256":expected_delta_sha,"delta_parsed":parsed,"delta_reused":reused,"delta_source_bytes":d["source_bytes_read"],"delta_changed_files":len(changed),
             "delta_deleted_files":len(d["deleted"]),"delta_psi_reparsed":len(psi_changed),"delta_psi_reused":len(old_psi - set(new) - set(d["deleted"])),"final_ref_check":"requires live recheck"}
