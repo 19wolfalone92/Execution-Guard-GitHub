@@ -1,7 +1,7 @@
 name: Hybrid Gateway transport and provenance
 on:
   push:
-    branches: ['qualification/hybrid-mcp-094-20261129']
+    branches: ['qualification/hybrid-mcp-094-20261129', 'qualification/freshness-safety-20261129']
 permissions:
   contents: read
 concurrency:
@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   qualify:
-    if: github.repository_id == '1475561872' && github.ref == 'refs/heads/qualification/hybrid-mcp-094-20261129'
+    if: github.repository_id == '1475561872' && (github.ref == 'refs/heads/qualification/hybrid-mcp-094-20261129' || github.ref == 'refs/heads/qualification/freshness-safety-20261129')
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     permissions:
