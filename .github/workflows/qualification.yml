@@ -2,6 +2,8 @@ name: Qualification
 run-name: ${{ inputs.eg_task_id != '' && format('eg:{0}', inputs.eg_task_id) || github.event_name }}
 on:
   pull_request:
+  push:
+    branches: ['qualification/freshness-safety-20261129']
   workflow_dispatch:
     inputs:
       eg_task_id:
@@ -18,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   matrix-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     strategy:
       fail-fast: false
@@ -41,13 +43,16 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.4'
       - name: Run independent test partition
         env:
           TEST_MODULES: ${{ matrix.modules }}
         run: python3 -m unittest -v $TEST_MODULES
   tests:
     needs: matrix-tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Validate requested SHA
@@ -61,6 +66,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.4'
       - run: python3 -m tests.benchmark
       - run: python3 -m compileall -q eggithub tests
       - run: python3 -m venv .venv
@@ -75,7 +83,16 @@ jobs:
       - run: .venv/bin/python -m tests.multilingual_qualification
       - run: .venv/bin/python -m tests.public_index_qualification
       - run: .venv/bin/python -m tests.index_delta_qualification
-      - run: .venv/bin/python -m tests.kotlin_original_qualification
+      - name: Complete unit discovery with pinned runtime
+        run: |
+          set -o pipefail
+          mkdir -p evidence
+          .venv/bin/python -W always::ResourceWarning -m unittest discover -s tests -v 2>&1 | tee evidence/full-unit-regression.txt
+          ! grep -q 'ResourceWarning:' evidence/full-unit-regression.txt
+      - name: Original Kotlin PSI and separately configured migration tests
+        run: |
+          set -o pipefail
+          .venv/bin/python -c 'from tests.kotlin_original_qualification import main; main(export=[])' 2>&1 | tee evidence/kotlin-regression.txt
       - run: .venv/bin/python -m tests.live_index_sync
         env:
           EG_GITHUB_TOKEN: ${{ github.token }}
@@ -111,16 +128,19 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   fixture-builds:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/qualification/freshness-safety-20261129'
     permissions:
       contents: read
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
           persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.4'
       - name: Install pinned TypeScript compiler
         run: |
           npm install --prefix "$RUNNER_TEMP/eg-ts" --ignore-scripts --no-audit --no-fund --save-exact typescript@5.9.3
@@ -133,16 +153,19 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   android-fixture:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/qualification/freshness-safety-20261129'
     permissions:
       contents: read
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
           persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.4'
       - name: Verify fixed Gradle distribution and build debug fixture
         shell: bash
         run: |

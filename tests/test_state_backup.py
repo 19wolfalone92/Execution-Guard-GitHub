@@ -34,3 +34,36 @@ except GuardError:sys.exit(3)
             ps=[subprocess.Popen([sys.executable,"-c",script,str(db),"task000"+str(i)]) for i in range(2)]
             self.assertEqual(sorted(p.wait(timeout=15) for p in ps),[0,3])
             self.assertEqual(g.status("fixture/repo")["used"]["api_calls"],1)
+
+    def test_backup_destination_connect_failure_closes_source(self):
+        import sqlite3
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); ledger=Ledger(root/'state.db')
+            src=sqlite3.connect(ledger.path)
+            with patch('eggithub.state_backup.sqlite3.connect', side_effect=[src, sqlite3.OperationalError('injected destination open failure')]):
+                with self.assertRaises(sqlite3.OperationalError):
+                    backup(ledger,root/'backup.db')
+            with self.assertRaises(sqlite3.ProgrammingError):src.execute('SELECT 1')
+            self.assertFalse((root/'backup.db').exists())
+            self.assertEqual(list(root.glob('.eg-backup-*')),[])
+
+    def test_repeated_backup_restore_and_transaction_rollback_no_fd_growth(self):
+        import os,sqlite3
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); ledger=Ledger(root/'state.db')
+            fd=Path('/proc/self/fd'); before=len(os.listdir(fd)) if fd.is_dir() else None
+            for i in range(32):
+                with self.assertRaises(RuntimeError):
+                    with ledger.tx() as c:
+                        c.execute('CREATE TABLE rollback_probe(x)')
+                        raise RuntimeError('injected')
+                with self.assertRaises(sqlite3.ProgrammingError):c.execute('SELECT 1')
+                out=root/f'backup-{i}.db'; dst=root/f'restore-{i}.db'
+                data=backup(ledger,out);restore(out,dst,data['sha256'])
+                with closing(sqlite3.connect(dst)) as conn:
+                    self.assertEqual(conn.execute('PRAGMA integrity_check').fetchall(),[('ok',)])
+                    self.assertIsNone(conn.execute("SELECT 1 FROM sqlite_master WHERE name='rollback_probe'").fetchone())
+                out.unlink();dst.unlink()
+            if before is not None:self.assertEqual(len(os.listdir(fd)),before)

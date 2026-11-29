@@ -2,6 +2,7 @@
 No MCP path or arbitrary filesystem access. State may contain private engineering data.
 """
 import hashlib,os,sqlite3,tempfile
+from contextlib import closing
 from pathlib import Path
 from .core import GuardError
 def derived_record(record):
@@ -35,10 +36,9 @@ def backup(ledger,destination):
     # Same directory, atomic no-clobber publication via hard link.
     fd,tmp=tempfile.mkstemp(prefix=".eg-backup-",dir=target.parent);os.close(fd)
     try:
-        src=sqlite3.connect(Path(ledger.path).resolve().as_uri()+"?mode=ro",uri=True,timeout=5)
-        dst=sqlite3.connect(tmp)
-        try:src.backup(dst,pages=128,sleep=.01)
-        finally:dst.close();src.close()
+        with closing(sqlite3.connect(Path(ledger.path).resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as src:
+            with closing(sqlite3.connect(tmp)) as dst:
+                src.backup(dst,pages=128,sleep=.01)
         check(tmp)
         h=digest_file(tmp)
         with open(tmp,"rb") as f:os.fsync(f.fileno())

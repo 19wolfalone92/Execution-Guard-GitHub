@@ -67,3 +67,60 @@ jobs:
           path: evidence
           retention-days: 7
           if-no-files-found: error
+
+  verify-attestation:
+    if: github.repository_id == '1475561872' && github.ref == 'refs/heads/qualification/freshness-safety-20261129'
+    needs: qualify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    steps:
+      - name: Independently verify original and new signed source archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p verification
+          gh run download 46243992759 --repo "$GITHUB_REPOSITORY" --name hybrid-gateway-qualified-source --dir old
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name hybrid-gateway-qualified-source --dir current
+          echo "7d23a3b93a104fd1f31986c05171330092e6a13024a9a25dbf0b7ec51d61e9ab  old/eg-github-source.zip" | sha256sum -c -
+          verify() {
+            local dir="$1" sha="$2"; shift 2
+            gh attestation verify "$dir/eg-github-source.zip" --bundle "$dir/source-attestation.jsonl" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/hybrid-gateway-qualification.yml" --source-ref "$GITHUB_REF" --source-digest "$sha" --deny-self-hosted-runners "$@"
+          }
+          verify old 130de9e8c93b2d907246a654e3aa32f11b3afb71 --format json > verification/old-verified.json
+          verify current "$GITHUB_SHA" --format json > verification/current-verified.json
+          python3 - <<'PY'
+          import json,hashlib,os
+          from pathlib import Path
+          for directory,expected,run in [('old','130de9e8c93b2d907246a654e3aa32f11b3afb71','46243992759'),('current',os.environ['GITHUB_SHA'],os.environ['GITHUB_RUN_ID'])]:
+              p=Path(directory); b=json.loads((p/'build-binding.json').read_text())
+              assert b['sha']==expected and str(b['run_id'])==run
+              assert b['artifact_sha256']==hashlib.sha256((p/'eg-github-source.zip').read_bytes()).hexdigest()
+          PY
+          reject() {
+            local name="$1"; shift
+            if "$@" > "verification/$name.log" 2>&1; then echo "Unexpected acceptance: $name" >&2; exit 1; fi
+            printf '%s\n' "$name: rejected" >> verification/negative-results.txt
+          }
+          reject wrong-commit verify current 0000000000000000000000000000000000000000
+          reject wrong-repository gh attestation verify current/eg-github-source.zip --bundle current/source-attestation.jsonl --repo octocat/Hello-World
+          cp -a current tampered
+          printf 'changed' >> tampered/eg-github-source.zip
+          reject modified-artifact verify tampered "$GITHUB_SHA"
+          cp -a current corrupted
+          printf 'invalid JSON' > corrupted/source-attestation.jsonl
+          reject damaged-bundle verify corrupted "$GITHUB_SHA"
+          sha256sum old/eg-github-source.zip current/eg-github-source.zip > verification/source-digests.txt
+          gh --version > verification/verifier-version.txt
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: independent-attestation-verification
+          path: verification/
+          retention-days: 7
+          if-no-files-found: error

@@ -3,6 +3,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from eggithub.hybrid_snapshot import emit
 from eggithub.core import GuardError
@@ -53,7 +54,7 @@ class HybridSnapshotTests(unittest.TestCase):
         with self.assertRaises(GuardError): self.run_export()
 
     def test_reject_corrupt_memory(self):
-        with sqlite3.connect(self.workspace) as db:
+        with closing(sqlite3.connect(self.workspace)) as db, db:
             db.execute("UPDATE eng_fact SET body='{}'")
         with self.assertRaisesRegex(GuardError, 'fact digest'): self.run_export()
 
