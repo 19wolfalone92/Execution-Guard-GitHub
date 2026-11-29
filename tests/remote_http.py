@@ -26,6 +26,10 @@ async def main():
         app=mcp.streamable_http_app()
         async with mcp.session_manager.run():
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=BodyLimit(app)),base_url="https://eg.example.invalid") as client:
+                health=await client.get('/health')
+                from eggithub import __version__
+                assert health.status_code==200 and health.json()=={'status':'ok','version':__version__,'mode':'READ_ONLY'}
+                assert health.headers['cache-control']=='no-store'
                 headers={"Accept":"application/json, text/event-stream","Content-Type":"application/json","Authorization":"Bearer good"}
                 init={"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"qualification","version":"1"}}}
                 for token in (None,"wrong-owner","wrong-audience","wrong-issuer","expired","wrong-scope","inactive"):

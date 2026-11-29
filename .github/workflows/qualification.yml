@@ -64,7 +64,8 @@ jobs:
       - run: python3 -m tests.benchmark
       - run: python3 -m compileall -q eggithub tests
       - run: python3 -m venv .venv
-      - run: .venv/bin/python -m pip install -r requirements-mcp.txt
+      - run: .venv/bin/python -m pip install -r requirements-runtime.lock.txt
+      - run: .venv/bin/python -m unittest -v tests.test_remote_security
       - run: .venv/bin/python -m tests.smoke_mcp
       - run: .venv/bin/python -m tests.protocol_matrix
       - run: .venv/bin/python -m tests.gateway_protocol
