@@ -122,6 +122,7 @@ jobs:
           PY
           (cd evidence && sha256sum *.json *.csv source.zip > SHA256SUMS)
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
         with:
           name: qualification-evidence
           path: evidence/

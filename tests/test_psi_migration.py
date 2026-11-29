@@ -88,7 +88,7 @@ class TestPSI(unittest.TestCase):
         rebuilt=SimpleNamespace(fingerprint=fingerprint,parse=parse)
         with self.assertRaisesRegex(GuardError,'every prior PSI'):
             migrate(mixed,mixed_path,self.p/'incomplete.db',rebuilt,lambda p,b,n:SOURCE,['absent.kt'])
-        incompatible=SimpleNamespace(fingerprint=fingerprint.replace(':2.3.21:',':2.3.22:'),parse=parse)
+        incompatible=SimpleNamespace(fingerprint=fingerprint.replace(':'+self.psi.version+':',':0.0.0:',1),parse=parse)
         with self.assertRaisesRegex(GuardError,'compiler distribution'):
             migrate(mixed,mixed_path,self.p/'incompatible.db',incompatible,lambda p,b,n:SOURCE,['A.kt'])
         new=migrate(mixed,mixed_path,self.p/'rebound.db',rebuilt,lambda p,b,n:SOURCE,['A.kt'])

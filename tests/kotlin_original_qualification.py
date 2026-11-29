@@ -147,8 +147,9 @@ def main(export=None):
             import sys
             for version in toolchains:
                 env={**os.environ,"EG_TEST_KOTLIN_HOME":str(root/version/"kotlinc"),"EG_TEST_KOTLIN_VERSION":version}
-                result=subprocess.run([sys.executable,"-m","unittest","tests.test_psi_migration","-v"],env=env,check=True,capture_output=True,timeout=120)
-                print("PSI_FIXTURE_TESTS="+version+"\n"+result.stderr.decode("utf-8","replace"),flush=True)
+                result=subprocess.run([sys.executable,"-m","unittest","tests.test_psi_migration","-v"],env=env,capture_output=True,timeout=120)
+                print("PSI_FIXTURE_TESTS="+version+"\n"+result.stdout.decode("utf-8","replace")+result.stderr.decode("utf-8","replace"),flush=True)
+                result.check_returncode()
     Path("evidence/kotlin-original-qualification.json").write_text(json.dumps({"files":out,"wall_seconds":time.perf_counter()-started},indent=2)+"\n")
     print("KOTLIN_PSI="+json.dumps([{"repo":r["repo"],"path":r["path"],"category":r["category"],"psi_errors":r["psi_errors"],"definitions":r["psi_definition_count"],"classification":r["classification"]} for r in out],separators=(",",":")))
 if __name__=="__main__":main()
