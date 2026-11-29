@@ -1,0 +1,33 @@
+name: Owner-authorized bootstrap live qualification
+on:
+  push:
+    branches: [feature/control-plane-v0.1.0]
+    paths: ['.github/workflows/live-bootstrap-qualification.yml']
+permissions: {}
+concurrency:
+  group: eg-bootstrap-live-qualification-v050
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: github.repository_id == '1475561872' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Execute only the three owner-authorized bootstrap probes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m tests.live_bootstrap
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: live-bootstrap-evidence
+          path: live-bootstrap-evidence/
+          retention-days: 7
+          if-no-files-found: error
