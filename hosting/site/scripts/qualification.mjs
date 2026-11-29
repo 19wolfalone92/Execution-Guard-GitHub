@@ -48,6 +48,8 @@ try{
     eggithub_engineering_memory:{project:first.repo},eggithub_workspace:{project:first.repo}};
   for(const t of definitions){
     const args=valid[t.name];r=await call(t.name,args);record(t.name+'/positive',!r.body.result.isError,{bytes:r.bytes,ms:r.ms,result_sha256:r.sha256});
+    if(t.name==='eggithub_projects') record('projects_freshness_not_live',val(r).projects.every(p=>p.freshness==='UNKNOWN' && Object.hasOwn(p,'snapshot_freshness')));
+    else if(t.name!=='eggithub_health') record(t.name+'/freshness_not_live',val(r).freshness==='UNKNOWN' && Object.hasOwn(val(r),'snapshot_freshness'));
     r=await rpc('tools/call',{name:t.name,arguments:args,_meta:{progressToken:'transport-fixture','example.org/client':{request:'metadata'}}});
     record(t.name+'/standard_transport_metadata',!r.body.result.isError);
     r=await call(t.name,args,{});record(t.name+'/no_owner',r.body.result.isError && val(r).error==='OWNER_REQUIRED');

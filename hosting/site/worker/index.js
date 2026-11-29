@@ -17,7 +17,7 @@ const schema = (properties = {}, required = []) => ({type: 'object', properties,
 const projectArg = {project: str(80)};
 const TOOLS = [
   ['eggithub_health', 'Read deployed adapter version, immutable snapshot identity and READ_ONLY capabilities.', schema()],
-  ['eggithub_projects', 'List seven pinned repository snapshots and independently observed HEAD freshness.', schema()],
+  ['eggithub_projects', 'List seven pinned snapshots and historical HEAD observations; current freshness requires a live check.', schema()],
   ['eggithub_read_context', 'Read existing Python-generated project context. Syntax candidates require FULL regression.', schema(projectArg, ['project'])],
   ['eggithub_find_symbol', 'Read canonical symbol locations and syntactic candidate references from a verified index.', schema({...projectArg, name: str(), limit: integer()}, ['project', 'name'])],
   ['eggithub_file_dependencies', 'Read stored imports for one indexed file. Does not claim compiler binding or inferred edges.', schema({...projectArg, path: str(1024)}, ['project', 'path'])],
@@ -82,17 +82,20 @@ async function admit(env, ownerHash, requestId) {
   const lease = await env.DB.prepare('INSERT INTO gw_lease(id, owner, expires) SELECT ?,?,? WHERE (SELECT COUNT(*) FROM gw_lease WHERE expires>?)<4 RETURNING id').bind(requestId, ownerHash, now + 30000, now).first();
   if (!lease) throw new Denied('CONCURRENCY_LIMIT', 429);
 }
+// Snapshot observations are immutable; a read-only transport cannot infer live HEAD.
+const freshness = project => ({observed_head:project.observed_head, snapshot_freshness:project.final_ref_check,
+  freshness:'UNKNOWN', freshness_scope:'snapshot_export_only; live HEAD not checked'});
 async function invoke(name, args, env) {
   if (name === 'eggithub_health') return {version: VERSION, mode: 'READ_ONLY', manifest_sha256: DEPLOYMENT.manifest_sha256,
     storage: await active(env), tools: TOOLS.length, heavy_executor: 'NOT_CONNECTED', github_writes: false};
   await active(env);
-  if (name === 'eggithub_projects') return {projects: DEPLOYMENT.projects.map(r => ({repo:r.repo, repository_id:r.repository_id, branch:r.branch, commit:r.commit, observed_head:r.observed_head,
-    freshness:r.final_ref_check, files:r.files, symbols:r.symbols, examples:r.examples})), freshness_scope: 'observations at snapshot export; not continuous synchronization'};
+  if (name === 'eggithub_projects') return {projects: DEPLOYMENT.projects.map(r => ({repo:r.repo, repository_id:r.repository_id, branch:r.branch, commit:r.commit, ...freshness(r),
+    files:r.files, symbols:r.symbols, examples:r.examples})), freshness_scope: 'observations at snapshot export; not continuous synchronization'};
   const project = DEPLOYMENT.projects.find(r => r.repo === args.project.toLowerCase() || String(r.repository_id) === args.project);
   if (!project) throw new Denied('PROJECT_DENIED', 403);
   const view = JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(await object(env, project.view_sha256)));
   if (view.project.repo !== project.repo || view.project.commit !== project.commit || view.project.repository_id !== project.repository_id) throw new Denied('NAMESPACE_MISMATCH', 503);
-  const base = {repo:project.repo, commit:project.commit, observed_head:project.observed_head, freshness:project.final_ref_check, limitations:view.limitations};
+  const base = {repo:project.repo, commit:project.commit, ...freshness(project), limitations:view.limitations};
   const limit = args.limit ?? 10;
   if (name === 'eggithub_read_context') return {...base, context:view.context};
   if (name === 'eggithub_find_symbol') {
@@ -202,7 +205,7 @@ export default {async fetch(request,env) {
     if(url.pathname==='/mcp') return await mcp(request,env);
     if(url.pathname.startsWith('/internal/')) return await internal(request,env,url.pathname);
     if(url.pathname==='/health' && request.method==='GET') return response({version:VERSION,mode:'READ_ONLY',snapshot:DEPLOYMENT?.manifest_sha256 ?? null});
-    if(url.pathname==='/' && request.method==='GET') return new Response(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Execution Guard GitHub</title><style>body{background:#101820;color:#e8edf1;font:17px system-ui;max-width:820px;margin:8vh auto;padding:24px}h1{font-size:34px}p{line-height:1.6}code{color:#86daca}article{border:1px solid #34454f;padding:24px;border-radius:12px}small{color:#a0aeb8}</style><h1>Execution Guard GitHub</h1><article><p>Приватный MCP Gateway <code>${VERSION} · READ-ONLY</code></p><p>Доступ к сохранённым индексам, символам, инженерной памяти и рабочим пространствам семи проектов.</p><p>Подключите плагин этого Site в ChatGPT. Инструмент <code>eggithub_projects</code> показывает commit и актуальность каждого снимка.</p><small>Компиляторные связи, удалённые сборки и промышленная запись пока не квалифицированы. Синтаксические связи требуют полного регрессионного прогона.</small></article></html>`,{headers:{'Content-Type':'text/html;charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors https://chatgpt.com",'Cache-Control':'private, no-store'}});
+    if(url.pathname==='/' && request.method==='GET') return new Response(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Execution Guard GitHub</title><style>body{background:#101820;color:#e8edf1;font:17px system-ui;max-width:820px;margin:8vh auto;padding:24px}h1{font-size:34px}p{line-height:1.6}code{color:#86daca}article{border:1px solid #34454f;padding:24px;border-radius:12px}small{color:#a0aeb8}</style><h1>Execution Guard GitHub</h1><article><p>Приватный MCP Gateway <code>${VERSION} · READ-ONLY</code></p><p>Доступ к сохранённым индексам, символам, инженерной памяти и рабочим пространствам семи проектов.</p><p>Подключите плагин этого Site в ChatGPT. Инструмент <code>eggithub_projects</code> показывает commit и историческое наблюдение HEAD; текущая актуальность требует отдельной проверки.</p><small>Компиляторные связи, удалённые сборки и промышленная запись пока не квалифицированы. Синтаксические связи требуют полного регрессионного прогона.</small></article></html>`,{headers:{'Content-Type':'text/html;charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors https://chatgpt.com",'Cache-Control':'private, no-store'}});
     return response({error:'NOT_FOUND'},404);
   } catch(e) {return response({error:e instanceof Denied?e.message:'BACKEND_UNAVAILABLE'},e.status ?? 503);}
 }};
