@@ -1,0 +1,62 @@
+name: Hybrid Gateway transport and provenance
+on:
+  push:
+    branches: ['qualification/hybrid-mcp-094-20261129']
+permissions:
+  contents: read
+concurrency:
+  group: hybrid-094-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: github.repository_id == '1475561872' && github.ref == 'refs/heads/qualification/hybrid-mcp-094-20261129'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.4'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify Python export behavior
+        run: python -m unittest -v tests.test_hybrid_snapshot
+      - name: Install locked transport test dependencies
+        working-directory: hosting/site
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Qualify real local Worker transport with public fixture
+        run: |
+          mkdir -p evidence
+          python -m tests.hybrid_site_fixture --output .qualification --site hosting/site > evidence/public-fixture-export.json
+          node hosting/site/scripts/qualification.mjs "$GITHUB_WORKSPACE/.qualification/snapshot" "$GITHUB_WORKSPACE/evidence/worker"
+      - name: Archive exact Git object and bind result
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git archive --format=zip --output=evidence/eg-github-source.zip "$EXPECTED_SHA"
+          python - <<'PY'
+          import hashlib,json,os,subprocess,sys
+          from pathlib import Path
+          p=Path('evidence/eg-github-source.zip')
+          data={'sha':os.environ['GITHUB_SHA'],'tree':subprocess.check_output(['git','rev-parse','HEAD^{tree}'],text=True).strip(),'run_id':os.environ['GITHUB_RUN_ID'],'workflow_ref':os.environ['GITHUB_WORKFLOW_REF'],'runner_os':os.environ['RUNNER_OS'],'python':sys.version,'artifact_sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'fixture_scope':'transport regression; owner snapshots excluded'}
+          Path('evidence/build-binding.json').write_text(json.dumps(data,indent=2))
+          PY
+      - name: Official source artifact attestation
+        uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661
+        with:
+          subject-path: evidence/eg-github-source.zip
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: hybrid-gateway-qualified-source
+          path: evidence
+          retention-days: 7
+          if-no-files-found: error

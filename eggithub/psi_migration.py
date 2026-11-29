@@ -17,12 +17,26 @@ def migrate(record, source, destination, parser, read_blob, paths):
     start=time.monotonic(); dest=Path(destination); source=Path(source)
     if dest.exists() or dest.resolve()==source.resolve():raise GuardError('migration requires new destination')
     repo,commit,old=record['repo'],record['commit'],record['parser']
-    version=old+'|'+parser.fingerprint
+    # A helper rebuild can change its bytecode fingerprint while retaining the
+    # exact compiler distribution. Replace that identity, never append nested
+    # PSI identities or silently label old helper output as the new parser.
+    base, marker, prior_helper = old.partition('|kotlin-psi-1:')
+    version=base+'|'+parser.fingerprint
     if len(version)>512:raise GuardError('parser fingerprint budget')
     if not isinstance(paths,(set,list,tuple)) or not paths or len(paths)>256 or len(set(paths))!=len(paths):raise GuardError('migration selection budget')
     selected=set(paths)
     if any(not isinstance(p,str) or not p.endswith(('.kt','.kts')) for p in selected):raise GuardError('Kotlin paths required')
     reader=StoredIndexReader(source,repo,commit,old,record['db_sha256'])
+    if marker:
+        if '|kotlin-psi-1:' in prior_helper:
+            raise GuardError('ambiguous prior PSI identity')
+        old_fp='kotlin-psi-1:'+prior_helper
+        if old_fp.rsplit(':',1)[0]!=parser.fingerprint.rsplit(':',1)[0]:
+            raise GuardError('compiler distribution change requires separate qualification')
+        previous_psi={p for p,item in reader.iterate(repo,commit)
+                      if item.get('ast',{}).get('parser_fingerprint','').startswith('kotlin-psi-1:')}
+        if not previous_psi.issubset(selected):
+            raise GuardError('helper migration must refresh every prior PSI record')
     with reader.ledger.tx() as db:
         if reader.state(reader.key(repo,commit),db)['root_digest']!=record['root_digest']:raise GuardError('source root mismatch')
     old_summary=reader.summary(repo,commit)

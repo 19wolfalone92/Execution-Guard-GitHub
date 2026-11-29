@@ -76,6 +76,26 @@ class TestPSI(unittest.TestCase):
         d=self.parse();self.assertEqual(d['parser_status'],'PSI_PRIMARY_OK');s=d['symbols'];self.assertIn('import kotlin.String',d['imports']);self.assertEqual(len([x for x in s if x['name']=='same']),2)
         self.assertTrue({'class','interface','annotation_class','annotation','constructor','extension_function','object','property','method','function'}.issubset({x['kind'] for x in s}));self.assertEqual(len({x['symbol_id'] for x in s}),len(s))
         inner=next(x for x in s if x['name']=='inner');self.assertIn('fun inner()',SOURCE[inner['start_byte']:inner['end_byte']].decode());self.assertIsNotNone(inner['parent_symbol']);self.assertEqual(d,self.parse())
+    def test_helper_rebuild_replaces_identity_and_requires_complete_selection(self):
+        from types import SimpleNamespace
+        mixed_path=self.p/'mixed-helper.db'
+        mixed=migrate(self.rec,self.db,mixed_path,self.psi,lambda p,b,n:SOURCE,['A.kt'])
+        fingerprint=self.psi.fingerprint.rsplit(':',1)[0]+':'+'b'*64
+        def parse(*args):
+            d=self.psi.parse(*args);d['parser_fingerprint']=fingerprint
+            for s in d['symbols']:s['parser_fingerprint']=fingerprint
+            return d
+        rebuilt=SimpleNamespace(fingerprint=fingerprint,parse=parse)
+        with self.assertRaisesRegex(GuardError,'every prior PSI'):
+            migrate(mixed,mixed_path,self.p/'incomplete.db',rebuilt,lambda p,b,n:SOURCE,['absent.kt'])
+        incompatible=SimpleNamespace(fingerprint=fingerprint.replace(':2.3.21:',':2.3.22:'),parse=parse)
+        with self.assertRaisesRegex(GuardError,'compiler distribution'):
+            migrate(mixed,mixed_path,self.p/'incompatible.db',incompatible,lambda p,b,n:SOURCE,['A.kt'])
+        new=migrate(mixed,mixed_path,self.p/'rebound.db',rebuilt,lambda p,b,n:SOURCE,['A.kt'])
+        self.assertEqual(new['parser'].count('|kotlin-psi-1:'),1)
+        self.assertTrue(new['parser'].endswith(fingerprint))
+        old=StoredIndexReader(mixed_path,'fixture/repo',self.commit,mixed['parser'],mixed['db_sha256'])
+        self.assertEqual(old.relevant('same')['definition_count'],2)
     def test_syntax_error_and_blob(self):
         self.assertEqual(self.parse(b'fun bad( {')['parser_status'],'SOURCE_SYNTAX_ERROR')
         with self.assertRaises(GuardError):self.psi.parse('fixture/repo',self.commit,'A.kt','a'*40,SOURCE)
