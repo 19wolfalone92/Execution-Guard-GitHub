@@ -48,6 +48,8 @@ try{
     eggithub_engineering_memory:{project:first.repo},eggithub_workspace:{project:first.repo}};
   for(const t of definitions){
     const args=valid[t.name];r=await call(t.name,args);record(t.name+'/positive',!r.body.result.isError,{bytes:r.bytes,ms:r.ms,result_sha256:r.sha256});
+    r=await rpc('tools/call',{name:t.name,arguments:args,_meta:{progressToken:'transport-fixture','example.org/client':{request:'metadata'}}});
+    record(t.name+'/standard_transport_metadata',!r.body.result.isError);
     r=await call(t.name,args,{});record(t.name+'/no_owner',r.body.result.isError && val(r).error==='OWNER_REQUIRED');
     r=await call(t.name,args,{'oai-authenticated-user-id':'foreign','oai-authenticated-user-email':'foreign@example.invalid'});record(t.name+'/foreign_owner',r.body.result.isError && val(r).error==='OWNER_REQUIRED');
     r=await call(t.name,{...args,unexpected:true});record(t.name+'/unknown_field',r.body.result.isError && val(r).error==='INVALID_ARGUMENTS');
@@ -57,6 +59,10 @@ try{
       r=await call(t.name,{...args,project:'foreign/project'});record(t.name+'/foreign_project',r.body.result.isError && val(r).error==='PROJECT_DENIED');
     }
   }
+  r=await rpc('tools/call',{name:'eggithub_health',arguments:{},unexpected:true});record('unknown_rpc_parameter_denied',r.body.result.isError);
+  r=await rpc('tools/call',{name:'eggithub_health',arguments:{},_meta:'invalid'});record('malformed_metadata_denied',r.body.result.isError);
+  r=await rpc('tools/call',{name:'eggithub_health',arguments:{},_meta:{'oai-authenticated-user-email':'fixture-owner@example.invalid'}},{});
+  record('metadata_cannot_supply_identity',r.body.result.isError && val(r).error==='OWNER_REQUIRED');
   for(const p of manifest.projects){
     r=await call('eggithub_find_symbol',{project:p.repo,name:p.examples[0]});const v=val(r);
     record('seven_projects/'+p.repository_id,!r.body.result.isError && v.repo===p.repo && v.commit===p.commit && v.definition_count>0,{result_sha256:r.sha256,ms:r.ms});

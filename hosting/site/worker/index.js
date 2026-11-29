@@ -133,7 +133,10 @@ async function mcp(request, env) {
   try {
     configuration(env);oh=await digest(enc.encode(owner(request,env)));
     const p=rpc.params;
-    if (!p || typeof p!=='object' || Array.isArray(p) || Object.keys(p).some(k=>!['name','arguments'].includes(k))) throw new Denied('INVALID_ARGUMENTS');
+    // MCP reserves params._meta for client transport metadata. It is never
+    // an authorization source or tool argument; body limits still bound it.
+    if (!p || typeof p!=='object' || Array.isArray(p) || Object.keys(p).some(k=>!['name','arguments','_meta'].includes(k)) ||
+        (Object.hasOwn(p,'_meta') && (!p._meta || typeof p._meta!=='object' || Array.isArray(p._meta)))) throw new Denied('INVALID_ARGUMENTS');
     const definition=TOOLS.find(t=>t.name===p.name);
     if (!definition) throw new Denied('TOOL_DENIED',403);
     tool=definition.name;const args=p.arguments ?? {};validate(definition.inputSchema,args);
