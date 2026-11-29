@@ -1,26 +1,30 @@
-name: One-time PSI transport qualification
+name: One-time Williams index delta qualification
 on:
   push:
-    branches: ['qualification/index-refresh-20261128-092']
-    paths: ['tests/psi-transport-recipient.pem', 'tests/psi_transport_qualification.py', '.github/workflows/psi-transport-qualification.yml']
+    branches: ['qualification/williams-delta-20261129']
+    paths: ['tests/williams-delta-recipient.pem', 'tests/williams_delta_qualification.py', '.github/workflows/psi-transport-qualification.yml']
 permissions:
   contents: read
+concurrency:
+  group: williams-delta-20261129
+  cancel-in-progress: false
 jobs:
   transport:
-    runs-on: ubuntu-latest
-    timeout-minutes: 18
+    if: github.repository_id == '1475561872' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
           persist-credentials: false
-      - run: python3 -m venv .venv
-      - run: .venv/bin/python -m pip install -r requirements-index.txt
-      - run: mkdir -p evidence && .venv/bin/python -m tests.psi_transport_qualification
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.4'
+      - run: python -m pip install -r requirements-index.txt
+      - run: python -m tests.williams_delta_qualification
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: owner-encrypted-psi-transport
-          path: |
-            evidence/psi-transfer.cms
-            evidence/psi-transfer-manifest.json
+          name: owner-encrypted-williams-delta
+          path: delta-evidence/
           retention-days: 1
           if-no-files-found: error
