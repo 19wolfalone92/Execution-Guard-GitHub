@@ -1,0 +1,84 @@
+name: CP50 exact candidate qualification (log only)
+on:
+  push:
+    branches: ['qualification/cp50-log-only-20261130']
+permissions:
+  contents: read
+concurrency:
+  group: cp50-log-only-20261130
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: github.repository_id == '1475561872' && github.ref == 'refs/heads/qualification/cp50-log-only-20261130'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        suite: [python-mcp, kotlin-worker]
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          ref: 'f7b1060e1dc27b09c2894aac3ba785b8bfc74688'
+          persist-credentials: false
+      - name: Bind exact candidate (not harness commit)
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = 'f7b1060e1dc27b09c2894aac3ba785b8bfc74688'
+          test "$(git rev-parse 'HEAD^{tree}')" = '710c4ff848f4db217f5d315898534082fdced0ce'
+          printf 'QUALIFIED_CANDIDATE_SHA=%s\nQUALIFIED_CANDIDATE_TREE=%s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')"
+          git archive --format=zip --output=/tmp/cp50-source.zip HEAD
+          sha256sum /tmp/cp50-source.zip requirements-runtime.lock.txt hosting/site/package-lock.json
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.4'
+      - name: Install exact approved dependencies (no cache)
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --no-cache-dir -r requirements-runtime.lock.txt
+          .venv/bin/python -m pip check
+          mkdir -p evidence
+      - name: Full unit discovery and original MCP transports
+        if: matrix.suite == 'python-mcp'
+        shell: bash
+        run: |
+          set +e
+          rc=0
+          .venv/bin/python -W always::ResourceWarning -m unittest discover -s tests -v > /tmp/units.log 2>&1
+          status=$?
+          cat /tmp/units.log
+          if [ "$status" -ne 0 ] || grep -q 'ResourceWarning:' /tmp/units.log; then rc=1; fi
+          echo "UNIT_EXIT=$status"
+          for module in smoke_mcp protocol_matrix gateway_protocol remote_http remote_context_http multilingual_qualification public_index_qualification index_delta_qualification; do
+            .venv/bin/python -m "tests.$module"
+            status=$?
+            echo "MODULE_EXIT $module=$status"
+            if [ "$status" -ne 0 ]; then rc=1; fi
+          done
+          exit "$rc"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: matrix.suite == 'kotlin-worker'
+        with:
+          node-version: '24'
+      - name: Original Kotlin PSI and separately configured migration tests
+        if: matrix.suite == 'kotlin-worker'
+        run: .venv/bin/python -c 'from tests.kotlin_original_qualification import main; main(export=[])'
+      - name: Locked workerd transport and release tests
+        if: matrix.suite == 'kotlin-worker' && !cancelled()
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p evidence
+          (cd hosting/site && npm ci --ignore-scripts --no-audit --no-fund)
+          .venv/bin/python -m tests.hybrid_site_fixture --output .qualification --site hosting/site
+          node hosting/site/scripts/qualification.mjs "$GITHUB_WORKSPACE/.qualification/snapshot" "$GITHUB_WORKSPACE/evidence/worker"
+          python - <<'PY'
+          import json,hashlib
+          from pathlib import Path
+          for p in sorted(Path('evidence/worker').glob('*.json')):
+              data=p.read_bytes()
+              doc=json.loads(data)
+              print('WORKER_EVIDENCE_FILE', p.name, len(data), hashlib.sha256(data).hexdigest())
+              print(json.dumps(doc,separators=(',',':')))
+          PY
