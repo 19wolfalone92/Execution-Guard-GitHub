@@ -1,0 +1,147 @@
+name: CP50 Williams immutable incremental qualification (log only)
+on:
+  push:
+    branches: ['qualification/cp50-williams-delta-20261130']
+permissions:
+  contents: read
+concurrency:
+  group: cp50-williams-delta-20261130
+  cancel-in-progress: false
+jobs:
+  delta:
+    if: github.repository_id == '1475561872' && github.ref == 'refs/heads/qualification/cp50-williams-delta-20261130'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          ref: 'f7b1060e1dc27b09c2894aac3ba785b8bfc74688'
+          persist-credentials: false
+      - name: Exact candidate identity
+        run: |
+          test "$(git rev-parse HEAD)" = 'f7b1060e1dc27b09c2894aac3ba785b8bfc74688'
+          test "$(git rev-parse 'HEAD^{tree}')" = '710c4ff848f4db217f5d315898534082fdced0ce'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.4'
+      - run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --no-cache-dir -r requirements-runtime.lock.txt
+          .venv/bin/python -m pip check
+      - name: Read-only exact Williams index delta and real parity (encrypted result)
+        shell: bash
+        run: |
+          .venv/bin/python - <<'PY'
+          import base64,gzip,hashlib,json,os,subprocess,tempfile
+          from pathlib import Path
+          from eggithub.code_index import packed,sha
+          from eggithub.index_delta import export_delta,apply_delta,git_tree_digest
+          from eggithub.index_transport import openssl
+          from eggithub.kotlin_psi import KotlinPSI
+          from eggithub.segmented import SegmentedIndex
+          from eggithub.durable import Ledger
+          from eggithub.state_backup import backup,restore,digest_file,check
+          from eggithub.stored_index import StoredIndexReader
+          from tests.kotlin_original_qualification import compiler,digest
+          REPO='19wolfalone92/williams'
+          BASE='2aafe5298a1be28f5e54cc595ea1dd64e2148661'
+          TARGET='2220fbc6f7920f9045d9b62556a4a4bef1f667e9'
+          BASE_TREE='bc0bfc4925fb92877be19d77d477c69f58c6b623'
+          TARGET_TREE='7a0e05c5b1b014a025da44cea74b3801b44473ae'
+          REF='refs/heads/architecture/reconstruction-safety-performance-20261124'
+          CANDIDATE='f7b1060e1dc27b09c2894aac3ba785b8bfc74688'
+          FINGERPRINT='kotlin-psi-1:2.3.21:e4348091143f7077be6816f75992216bc94c065649441f9f7f6af0eed0a9b3a7:cba91e1f258a0450ddb9d8c3c1398551f66d6ad045774ee1e22a4e84da6a9ca6'
+          CERT='''-----BEGIN CERTIFICATE-----
+          MIIENTCCAp2gAwIBAgIUYhLf1Pbaw7hY+OnOEKciM15g9bowDQYJKoZIhvcNAQEL
+          BQAwKjEoMCYGA1UEAwwfRUctQ1A1MC1XaWxsaWFtcy1kZWx0YS1vbmUtdGltZTAe
+          Fw0yNjExMzAxMzQ4MDVaFw0yNjEyMDExMzQ4MDVaMCoxKDAmBgNVBAMMH0VHLUNQ
+          NTAtV2lsbGlhbXMtZGVsdGEtb25lLXRpbWUwggGiMA0GCSqGSIb3DQEBAQUAA4IB
+          jwAwggGKAoIBgQDGHGUe64NcD4eNAetfFftLBdQKV6qHC8mvyeTrrUxsPfQGbAT3
+          J9J7HIr94dLlaIoRbIdfEUWUwgZA5Gf5XpCcz3GkAWQRF2/WTSKPBZtefy4qwfus
+          WdlPM3NIhnrqsnlhKZvxsDjqcXW/4+3zMIg/upwkOUl1BKrKJ1DNoqmVXIQdU5TS
+          bN9nxzB5jQ5yREGaXtz6XHK4nhSmj3hEx98XpauSyv40R0Ax/WTGDyke23GXR8GX
+          gDF88rGDX9j8nR9O5S+P/MWOs14kpKFP1YFp/Op9dlpZaOEpuqyKOFfxsSl3T5uG
+          TK0c+T3ZtWWvc9AlPs9WVz4Ldnl7PPf34Hz4jZnr5okD/uJyfl1vFLh8tf3Mzzgi
+          ++R+GkrVEnqRpsXs8WPgaT8rqrsMV620KXIVp3KtzLo85N52yr+m9XRDMqVMb0MP
+          IUkkhgN5642wYRs8U4UdiPlgT3/9hGj5mLg20QQ0Wqtafed44nvxFMu6jLuUMJYf
+          06WTorci/IdB4w0CAwEAAaNTMFEwHQYDVR0OBBYEFNURH7WkiTIaVC84KzjXeRwB
+          P2oXMB8GA1UdIwQYMBaAFNURH7WkiTIaVC84KzjXeRwBP2oXMA8GA1UdEwEB/wQF
+          MAMBAf8wDQYJKoZIhvcNAQELBQADggGBALOvgotxv8yiVrWDZXC9eFXBsKMTcr19
+          K/Wq2fx2bnkPsG9C8CKIH6WdsiWw65AXeihQZOzsolm4zVD/Lrs4KnkQQ9MrrUsO
+          ZRHrT8J0v5p76BYM4LJ2D4q1aCKgv82pmPSqIDW5UjblPzWoDDzLnfQ70bascMql
+          qVjA/QBhrRQsC9dhYORq9LCjfqKY8NXVRAbzzqgnP86rV4pGBeUGUytDCMg4GNCF
+          I6pHuw7gDIdqxANYtm4N5AwylkZwPIHMcGS5BhO+0bKsfT8Ji4wwqmz2RYGkERax
+          tIeSD9SZd4KQ1eOVOnDKDvdM1ZYZ4cNEeiRIkCaSa1N6dNEuD7rv0EVppZSqPIl5
+          e9HeLgXYRRWujmuorBMdSgc8jPkTuCRimcgx+nrjRu3ueR22Aror6ybPf7bTCNGa
+          wn6wHv2QqkD74d228ff5EDAOkW2+KHcSNHqqHRzJJhUOljTe7i/P8fJgF6Orl4Wc
+          18ccSF8+ZuHd67KkR4QtP30OGJXYxUj7FQ==
+          -----END CERTIFICATE-----
+          '''
+          RECIPIENT='1a5eac5ad89165aecb428465a06fd4414bfb3c9406e22165e65f4bbd90c66a25'
+          assert os.environ['GITHUB_REPOSITORY_ID']=='1475561872'
+          assert os.environ['GITHUB_REF']=='refs/heads/qualification/cp50-williams-delta-20261130'
+          assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==CANDIDATE
+          with tempfile.TemporaryDirectory() as tmp:
+              t=Path(tmp); root=t/'git';root.mkdir()
+              env={'PATH':os.environ['PATH'],'HOME':tmp,'GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null','GIT_TERMINAL_PROMPT':'0','GIT_ASKPASS':'/bin/false','GIT_LFS_SKIP_SMUDGE':'1'}
+              def git(*args):
+                  return subprocess.check_output(['git','-C',str(root),'-c','core.hooksPath=/dev/null',*args],env=env,stderr=subprocess.DEVNULL,timeout=120)
+              url='https://github.com/'+REPO+'.git'
+              git('init','-q')
+              before=git('ls-remote',url,REF).decode().split()[0]
+              assert before==TARGET, 'HEAD changed before qualification'
+              for c in (BASE,TARGET):
+                  git('fetch','--depth=1','--no-tags','--no-recurse-submodules',url,c)
+              d=export_delta(root,REPO,BASE,TARGET,multilingual=True)
+              assert d['base_tree']==BASE_TREE and d['target_tree']==TARGET_TREE and git_tree_digest(d['target_entries'])==TARGET_TREE
+              assert len(d['target_entries'])==1181 and len(d['changed_records'])==5 and not d['deleted']
+              delta_sha=sha(packed(d).encode())
+              # Actual public source full/portable incremental parity with identical syntax parser.
+              base_ix=SegmentedIndex(Ledger(t/'base-working.db'),multilingual=True)
+              a=base_ix.build(REPO,root,BASE)
+              b=backup(base_ix.ledger,t/'base.db')
+              record={'repo':REPO,'repository_id':1403050130,'branch':REF.removeprefix('refs/heads/'),'commit':BASE,'git_tree':BASE_TREE,'parser':d['parser'],'root_digest':a['root_digest'],'db_sha256':b['sha256']}
+              delta=t/'delta.json';delta.write_bytes(packed(d).encode())
+              inc=apply_delta(t/'base.db',record,delta,delta_sha,TARGET,TARGET_TREE,t/'incremental.db')
+              full_ix=SegmentedIndex(Ledger(t/'full.db'),multilingual=True)
+              full=full_ix.build(REPO,root,TARGET)
+              assert inc['root_digest']==full['root_digest'], 'full/incremental root mismatch'
+              restored=restore(t/'incremental.db',t/'restore.db',inc['db_sha256'])
+              reader=StoredIndexReader(t/'restore.db',REPO,TARGET,inc['parser'],restored['sha256'])
+              summary=reader.summary(REPO,TARGET)
+              assert summary==full_ix.summary(REPO,TARGET)
+              print('CP50_REAL_SYNTAX_PARITY='+packed({'candidate':CANDIDATE,'base':BASE,'target':TARGET,'target_tree':TARGET_TREE,'full_root':full['root_digest'],'incremental_root':inc['root_digest'],'restored_sha256':restored['sha256'],'full_files':full['files'],'full_parsed':full['parsed'],'delta_parsed':inc['delta_parsed'],'delta_reused':inc['delta_reused'],'delta_changed_files':inc['delta_changed_files'],'delta_source_bytes':inc['delta_source_bytes'],'parser':d['parser'],'scope':'full/incremental/restore syntax-only; mixed PSI local application separate'}),flush=True)
+              toolroot=t/'compiler';toolroot.mkdir()
+              _,_,classes,_=compiler(toolroot,'2.3.21')
+              home=toolroot/'2.3.21'/'kotlinc'
+              adapter=KotlinPSI(home,'2.3.21',digest(home/'lib/kotlin-compiler.jar'),classes)
+              assert adapter.fingerprint==FINGERPRINT, 'prior compiler identity mismatch'
+              rows=[]
+              for path,mode,kind,blob,size,*_ in d['changed_records']:
+                  if not path.endswith(('.kt','.kts')):continue
+                  raw=git('cat-file','blob',blob)
+                  assert len(raw)==size and hashlib.sha1(f'blob {size}\0'.encode()+raw).hexdigest()==blob
+                  ast=adapter.parse(REPO,TARGET,path,blob,raw)
+                  assert ast['parser_status']=='PSI_PRIMARY_OK',path
+                  rows.append({'repo':REPO,'commit':TARGET,'path':path,'blob':blob,'raw_base64':base64.b64encode(raw).decode(),'ast':ast})
+              assert len(rows)==3
+              after=git('ls-remote',url,REF).decode().split()[0]
+              assert before==after==TARGET, 'HEAD changed during qualification'
+              # Only encrypted changed-data payload is sent; full tree is reconstructed privately from verified base.
+              wire={'schema':1,'run_id':os.environ['GITHUB_RUN_ID'],'candidate':CANDIDATE,'delta_sha256':delta_sha,'delta':{k:v for k,v in d.items() if k!='target_entries'},'psi':rows}
+              raw=packed(wire).encode(); zipped=t/'wire.gz';zipped.write_bytes(gzip.compress(raw,mtime=0))
+              crt=t/'recipient.pem';crt.write_text(CERT)
+              fp=openssl('x509','-in',crt,'-noout','-fingerprint','-sha256').decode().split('=',1)[1].strip().replace(':','').lower()
+              assert fp==RECIPIENT
+              openssl('x509','-in',crt,'-noout','-checkend',0)
+              out=t/'wire.cms'
+              openssl('cms','-encrypt','-binary','-aes-256-gcm','-outform','DER','-in',zipped,'-out',out,'-recip',crt,'-keyopt','rsa_padding_mode:oaep','-keyopt','rsa_oaep_md:sha256')
+              sealed=out.read_bytes()
+              assert len(sealed)<128*1024
+              meta={'candidate':CANDIDATE,'run_id':wire['run_id'],'base':BASE,'target':TARGET,'target_tree':TARGET_TREE,'before':before,'after':after,'delta_sha256':delta_sha,'wire_sha256':sha(raw),'ciphertext_sha256':sha(sealed),'ciphertext_bytes':len(sealed),'recipient_sha256':fp,'psi_files':len(rows),'psi_symbols':sum(len(r['ast']['symbols']) for r in rows),'compiler_fingerprint':adapter.fingerprint}
+              print('CP50_DELTA_RECEIPT='+packed(meta),flush=True)
+              encoded=base64.b64encode(sealed).decode()
+              for i in range(0,len(encoded),960):
+                  print(f'CP50_DELTA_CHUNK {i//960:04d} {encoded[i:i+960]}',flush=True)
+          
+          PY
