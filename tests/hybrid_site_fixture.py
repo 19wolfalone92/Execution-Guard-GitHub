@@ -2,7 +2,9 @@
 import argparse
 import json
 from pathlib import Path
-from eggithub.code_index import sha, packed
+from eggithub import __version__
+from eggithub.code_index import sha
+from eggithub.worker_release import bind_worker
 from eggithub.hybrid_snapshot import emit
 from eggithub.state_backup import backup
 from eggithub.workspace import Workspaces
@@ -31,11 +33,9 @@ def main():
     (snapshot/'deployment.json').write_text(json.dumps(m, indent=2))
     worker = Path(a.site) / 'worker/index.js'
     template = worker.read_text()
-    needle = '/* SNAPSHOT_MANIFEST */ null'
-    if template.count(needle) != 1:
-        raise RuntimeError('transport template identity')
-    worker.write_text(template.replace(needle, packed(m)))
-    print(json.dumps({'fixture_only': True, **result, 'template_sha256': sha(template.encode())}))
+    bound, proof = bind_worker(template, raw, m, __version__)
+    worker.write_text(bound)
+    print(json.dumps({'fixture_only': True, **result, **proof}))
 
 
 if __name__ == '__main__':

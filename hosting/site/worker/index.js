@@ -3,7 +3,7 @@
  * standalone public HTTP server. Never publish it outside that boundary.
  */
 const DEPLOYMENT = /* SNAPSHOT_MANIFEST */ null;
-const VERSION = '0.9.4';
+const VERSION = '0.9.8';
 const enc = new TextEncoder();
 const MAX_BODY = 32768;
 const MAX_RESULT = 65536;

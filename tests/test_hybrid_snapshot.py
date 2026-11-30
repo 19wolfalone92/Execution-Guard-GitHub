@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from eggithub import __version__
 from eggithub.hybrid_snapshot import emit
 from eggithub.core import GuardError
 from eggithub.code_index import sha
@@ -34,6 +35,7 @@ class HybridSnapshotTests(unittest.TestCase):
         raw = (self.out / 'manifest.json').read_bytes()
         self.assertEqual(sha(raw), result['manifest_sha256'])
         m = json.loads(raw)
+        self.assertEqual(m['adapter_version'], __version__)
         self.assertEqual(len(m['projects']), 1)
         r = m['projects'][0]
         v = json.loads((self.out/'objects'/r['view_sha256']).read_bytes())

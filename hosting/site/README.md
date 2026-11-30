@@ -25,3 +25,22 @@ objects for rollback; deploying an old manifest requires an explicit activation.
 
 READ-ONLY snapshots do not establish automatic synchronization, distributed job
 scheduling, production semantic analysis or complete A–Z qualification.
+
+### Offline release identity preflight (candidate 0.9.8)
+
+Bind only a verified raw snapshot manifest and its deployment allowlist with the
+repository's release helper. Supply the intended runtime version explicitly:
+
+```sh
+python -m eggithub.worker_release --template hosting/site/worker/index.js \
+  --manifest /protected/snapshot/manifest.json \
+  --deployment /protected/snapshot/deployment.json \
+  --expected-version 0.9.8 --output /protected/release/index.js
+```
+
+The helper refuses a stale worker VERSION, package-version mismatch, altered
+immutable manifest or changed existing object metadata. For an unchanged older
+snapshot, pass `--legacy-manifest-version 0.9.4` only after independently checking
+its digest; this preserves the original bytes instead of rewriting history.
+The output proof binds source, runtime version and snapshot digest, not live
+publication. Validate the actual build, provider backup and live MCP separately.

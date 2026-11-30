@@ -27,7 +27,7 @@ jobs:
         with:
           node-version: '24'
       - name: Verify Python export behavior
-        run: python -m unittest -v tests.test_hybrid_snapshot
+        run: python -m unittest -v tests.test_hybrid_snapshot tests.test_worker_release
       - name: Install locked transport test dependencies
         working-directory: hosting/site
         run: npm ci --ignore-scripts --no-audit --no-fund

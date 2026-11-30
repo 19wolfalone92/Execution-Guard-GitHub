@@ -10,6 +10,7 @@ import json
 import sqlite3
 from collections import defaultdict
 from pathlib import Path
+from . import __version__
 from .code_index import packed, sha
 from .core import GuardError
 from .engineering_context import IndexCatalog, select_context
@@ -26,7 +27,7 @@ def emit(output, catalog, indexes, expected_catalog_sha, workspace, heads):
     out = Path(output)
     objects = out / 'objects'
     objects.mkdir(parents=True, exist_ok=True)
-    manifest = {'schema': 1, 'adapter_version': '0.9.4', 'mode': 'READ_ONLY',
+    manifest = {'schema': 1, 'adapter_version': __version__, 'mode': 'READ_ONLY',
                 'catalog_sha256': expected_catalog_sha, 'objects': {}, 'projects': []}
 
     def put(raw, kind):
