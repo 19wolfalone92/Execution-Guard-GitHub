@@ -8,10 +8,10 @@ from eggithub.index_transport import openssl
 from eggithub.kotlin_psi import KotlinPSI
 from tests.kotlin_original_qualification import compiler,digest
 REPO='19wolfalone92/williams'
-BASE='79a4ab62974344d44baa39e9b4d5f6db07b0dc7d'
-TARGET='0531832eafd5c8ba17c32eb2ef72ffc77c9c9a66'
-BASE_TREE='123e21a7231d5dca9e3a87850467f56c0b4d758f'
-TARGET_TREE='d8c33a1530efebcd8c0611a3a6851dbcdd35cf1c'
+BASE='0531832eafd5c8ba17c32eb2ef72ffc77c9c9a66'
+TARGET='2aafe5298a1be28f5e54cc595ea1dd64e2148661'
+BASE_TREE='d8c33a1530efebcd8c0611a3a6851dbcdd35cf1c'
+TARGET_TREE='bc0bfc4925fb92877be19d77d477c69f58c6b623'
 OLD_FP='kotlin-psi-1:2.3.21:e4348091143f7077be6816f75992216bc94c065649441f9f7f6af0eed0a9b3a7:cba91e1f258a0450ddb9d8c3c1398551f66d6ad045774ee1e22a4e84da6a9ca6'
 RECIPIENT='28958a99d732b8ed23f980c308c2b359a004c0b4f1ef3df2c7036d556b18ed72'
 MAIN='app/src/main/java/com/williamsbot/'
@@ -36,7 +36,7 @@ def main():
         git('merge-base','--is-ancestor',BASE,TARGET)
         delta=export_delta(root,REPO,BASE,TARGET,multilingual=True)
         assert delta['base_tree']==BASE_TREE and delta['target_tree']==TARGET_TREE
-        assert len(delta['changed_records'])==12
+        assert len(delta['changed_records'])==6
         toolroot=Path(tmp)/'compiler';toolroot.mkdir()
         _,_,classes,_=compiler(toolroot,'2.3.21')
         home=toolroot/'2.3.21'/'kotlinc'
@@ -58,7 +58,7 @@ def main():
             assert len(PRIOR)==len(selected)==24
             base_rows=parse_rows(BASE,selected)
         changed=[r[:5] for r in delta['changed_records'] if r[0].endswith(('.kt','.kts'))]
-        assert len(changed)==7
+        assert len(changed)==3
         target_rows=parse_rows(TARGET,changed)
         payload={'schema':1,'run_id':os.environ['GITHUB_RUN_ID'],'source_commit':os.environ['GITHUB_SHA'],'repository_id':1403050130,'delta':delta,'base_psi':base_rows,'target_psi':target_rows,'compiler_fingerprint':adapter.fingerprint,'python':sys.version}
         raw=packed(payload).encode();assert len(raw)<32*1024*1024
